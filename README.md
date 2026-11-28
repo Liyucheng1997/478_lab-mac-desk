@@ -44,11 +44,17 @@ C# / WPF 编写，单个 exe，退出后 Windows 桌面完全恢复原样。
 dotnet run --project src -c Release
 ```
 
-打包成单个 exe：
+打包发行文件（独立版 + 精简版，输出到 `dist\release`，打完会自动试运行一遍）：
 
 ```powershell
-dotnet publish src -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o dist
+.\tools\publish.ps1
 ```
+
+## 更新
+
+- 启动后会自动到 GitHub Releases 检查新版本（约每天一次，可在偏好设置里关掉）
+- 也可以手动检查：⌘ 菜单 →「检查更新…」，或偏好设置里的「检查更新」按钮
+- 发现新版本时确认一下即可：自动下载、替换 exe 并重启
 
 ## 退出与恢复
 

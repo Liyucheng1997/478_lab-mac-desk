@@ -19,6 +19,8 @@ public partial class SettingsWindow : Window
         AutoHide.IsChecked = c.AutoHideDock;
         HideTaskbar.IsChecked = c.HideTaskbar;
         AutoStart.IsChecked = SystemTweaks.AutoStart;
+        AutoUpdate.IsChecked = c.AutoCheckUpdate;
+        VersionText.Text = "当前版本 " + Updater.Current;
         loading = false;
     }
 
@@ -30,7 +32,10 @@ public partial class SettingsWindow : Window
         c.MagnifyScale = Math.Round(MagnifyScale.Value, 2);
         c.AutoHideDock = AutoHide.IsChecked == true;
         c.HideTaskbar = HideTaskbar.IsChecked == true;
+        c.AutoCheckUpdate = AutoUpdate.IsChecked == true;
     }
+
+    void CheckUpdate_Click(object sender, RoutedEventArgs e) => _ = Updater.CheckAsync(true);
 
     void Changed(object sender, RoutedEventArgs e)
     {

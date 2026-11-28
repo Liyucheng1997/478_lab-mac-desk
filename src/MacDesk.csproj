@@ -9,7 +9,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>MacDesk</AssemblyName>
     <RootNamespace>MacDesk</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <Product>MacDesk</Product>
     <Description>把 Windows 11 桌面变成 macOS 风格：菜单栏、程序坞、启动台</Description>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>

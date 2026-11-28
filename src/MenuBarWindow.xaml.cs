@@ -231,6 +231,7 @@ public partial class MenuBarWindow : Window
     [
         new("关于 MacDesk", App.ShowAbout),
         new("MacDesk 偏好设置…", App.ShowSettings),
+        new("检查更新…", () => _ = Updater.CheckAsync(true)),
         MenuEntry.Sep,
         new("系统设置…", () => Open("ms-settings:")),
         new("App Store…", () => Open("ms-windows-store:")),

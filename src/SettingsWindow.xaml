@@ -86,6 +86,14 @@
                     <TextBlock Text="开机时自动启动 MacDesk"/>
                     <CheckBox x:Name="AutoStart" Click="AutoStart_Click"/>
                 </DockPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock Text="自动检查更新"/>
+                    <CheckBox x:Name="AutoUpdate" Click="Changed"/>
+                </DockPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock x:Name="VersionText"/>
+                    <Button Content="检查更新" DockPanel.Dock="Right" Padding="12,3" VerticalAlignment="Center" Click="CheckUpdate_Click"/>
+                </DockPanel>
             </StackPanel>
         </Border>
 

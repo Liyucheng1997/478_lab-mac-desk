@@ -25,6 +25,8 @@ public class Settings
     /// <summary>隐藏任务栏之前它原本的状态；非空表示任务栏正被我们隐藏着。</summary>
     public int? TaskbarOrigState { get; set; }
     public bool FirstRun { get; set; } = true;
+    public bool AutoCheckUpdate { get; set; } = true;
+    public DateTime LastUpdateCheck { get; set; }
     public List<AppEntry>? Pinned { get; set; }
 
     public static string Dir => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacDesk");

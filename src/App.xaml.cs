@@ -58,6 +58,9 @@ public partial class App : Application
         settle.Start();
         SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() => { Bar.Reposition(); Dock.Reconfigure(); });
 
+        if (SystemTweaks.AutoStart) SystemTweaks.AutoStart = true;   // exe 换了位置时，让自启动项跟过来
+        Updater.StartAutoCheck();
+
         if (Cfg.FirstRun) { Cfg.FirstRun = false; Cfg.Save(); ShowSettings(); }
     }
 
@@ -86,8 +89,25 @@ public partial class App : Application
     }
 
     public static void ShowAbout() =>
-        MessageBox.Show("MacDesk 0.1.0\n\n把 Windows 11 桌面变成 macOS 风格：\n顶部菜单栏、底部程序坞、启动台。\n\n退出 MacDesk 后，Windows 任务栏会自动恢复。",
-            "关于 MacDesk", MessageBoxButton.OK, MessageBoxImage.Information);
+        Info($"MacDesk {Updater.Current}\n\n把 Windows 11 桌面变成 macOS 风格：\n顶部菜单栏、底部程序坞、启动台。\n\n退出 MacDesk 后，Windows 任务栏会自动恢复。", "关于 MacDesk");
+
+    // 本程序平时不在前台，普通消息框可能被别的窗口压住，所以用 DefaultDesktopOnly 让它出现在最前面。
+    public static void Info(string text, string title) =>
+        MessageBox.Show(text, title, MessageBoxButton.OK, MessageBoxImage.Information, MessageBoxResult.OK, MessageBoxOptions.DefaultDesktopOnly);
+
+    public static bool Ask(string text, string title) =>
+        MessageBox.Show(text, title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes, MessageBoxOptions.DefaultDesktopOnly) == MessageBoxResult.Yes;
+
+    /// <summary>更新完成后：恢复桌面、放开单实例锁，然后启动新版本。</summary>
+    public static void RestartInto(string exe)
+    {
+        Cleanup();
+        try { mutex?.ReleaseMutex(); } catch { }
+        mutex?.Dispose();
+        mutex = null;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = true }); } catch (Exception ex) { Log(ex); }
+        Current.Shutdown();
+    }
 
     /// <summary>有全屏应用（视频、游戏）时让出屏幕。</summary>
     public static void OnFullscreen(bool on)
