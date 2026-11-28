@@ -1,0 +1,99 @@
+<Window x:Class="MacDesk.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="MacDesk 偏好设置" Width="460" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" Background="#F5F5F7"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="13">
+    <Window.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="16,6"/>
+            <Setter Property="Margin" Value="0,0,0,14"/>
+        </Style>
+        <Style x:Key="Row" TargetType="DockPanel">
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="LastChildFill" Value="False"/>
+        </Style>
+        <Style x:Key="Head" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#6E6E73"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Margin" Value="16,0,0,6"/>
+        </Style>
+        <Style TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="DockPanel.Dock" Value="Right"/>
+        </Style>
+        <Style TargetType="Slider">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="DockPanel.Dock" Value="Right"/>
+            <Setter Property="Width" Value="200"/>
+        </Style>
+    </Window.Resources>
+
+    <StackPanel Margin="20,18,20,18">
+        <TextBlock Text="外观" Style="{StaticResource Head}"/>
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock Text="外观模式"/>
+                    <ComboBox x:Name="Appearance" DockPanel.Dock="Right" Width="200" VerticalAlignment="Center" SelectionChanged="Appearance_Changed">
+                        <ComboBoxItem Content="跟随 Windows" Tag="system"/>
+                        <ComboBoxItem Content="浅色（同时切换 Windows）" Tag="light"/>
+                        <ComboBoxItem Content="深色（同时切换 Windows）" Tag="dark"/>
+                    </ComboBox>
+                </DockPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock Text="使用 MacDesk 渐变壁纸"/>
+                    <CheckBox x:Name="Wallpaper" Click="Wallpaper_Click"/>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Text="程序坞" Style="{StaticResource Head}"/>
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock Text="图标大小"/>
+                    <Slider x:Name="IconSize" Minimum="36" Maximum="80" ValueChanged="Changed"/>
+                </DockPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock Text="鼠标经过时放大"/>
+                    <CheckBox x:Name="Magnify" Click="Changed"/>
+                </DockPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock Text="放大倍数"/>
+                    <Slider x:Name="MagnifyScale" Minimum="1.1" Maximum="2.2" ValueChanged="Changed"/>
+                </DockPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock Text="自动隐藏程序坞"/>
+                    <CheckBox x:Name="AutoHide" Click="Changed"/>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Text="系统" Style="{StaticResource Head}"/>
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock Text="隐藏 Windows 任务栏"/>
+                    <CheckBox x:Name="HideTaskbar" Click="Changed"/>
+                </DockPanel>
+                <DockPanel Style="{StaticResource Row}">
+                    <TextBlock Text="开机时自动启动 MacDesk"/>
+                    <CheckBox x:Name="AutoStart" Click="AutoStart_Click"/>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+
+        <TextBlock TextWrapping="Wrap" Foreground="#6E6E73" FontSize="12" Margin="16,0,16,14"
+                   Text="托盘图标还在 Windows 任务栏上：点菜单栏右侧的 ∧ 可以临时把任务栏叫出来。退出 MacDesk 后任务栏会自动恢复。"/>
+        <DockPanel LastChildFill="False">
+            <Button Content="退出 MacDesk 并恢复桌面" Padding="14,6" Click="Quit_Click"/>
+            <Button Content="完成" Padding="22,6" DockPanel.Dock="Right" IsDefault="True" Click="Done_Click"/>
+        </DockPanel>
+    </StackPanel>
+</Window>
