@@ -1,60 +1,46 @@
 <Window x:Class="MacDesk.LaunchpadWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="MacDesk 启动台" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Title="MacDesk 启动台" WindowStyle="None" Background="Transparent"
         ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="13">
-    <Grid x:Name="RootGrid" Background="#38000000" MouseLeftButtonDown="Background_Click" RenderTransformOrigin="0.5,0.5">
-        <Grid.RenderTransform>
-            <ScaleTransform x:Name="Zoom"/>
-        </Grid.RenderTransform>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition/>
-        </Grid.RowDefinitions>
+    <Grid x:Name="RootGrid" MouseLeftButtonDown="Root_Down" MouseMove="Root_Move" MouseLeftButtonUp="Root_Up" MouseWheel="Root_Wheel">
+        <Border x:Name="Scrim" Background="#52101218"/>
+        <Grid x:Name="Stage" RenderTransformOrigin="0.5,0.5">
+            <Grid.RenderTransform>
+                <ScaleTransform x:Name="Zoom"/>
+            </Grid.RenderTransform>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
-        <Border Margin="0,60,0,26" Width="280" Height="32" CornerRadius="9" Background="#33FFFFFF"
-                BorderBrush="#4DFFFFFF" BorderThickness="1" HorizontalAlignment="Center">
-            <Grid>
-                <TextBlock x:Name="Hint" Text="搜索" Foreground="#99FFFFFF" VerticalAlignment="Center"
-                           HorizontalAlignment="Center" IsHitTestVisible="False"/>
-                <TextBox x:Name="Search" Background="Transparent" BorderThickness="0" Foreground="White" CaretBrush="White"
-                         VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="8,0"
-                         TextChanged="Search_TextChanged"/>
-            </Grid>
-        </Border>
+            <Border Margin="0,58,0,16" Width="300" Height="34" CornerRadius="17" Background="#2EFFFFFF"
+                    BorderBrush="#4DFFFFFF" BorderThickness="1" HorizontalAlignment="Center">
+                <Grid>
+                    <StackPanel x:Name="Hint" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="#B3FFFFFF" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                        <TextBlock Text="搜索" Foreground="#B3FFFFFF" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBox x:Name="Search" Background="Transparent" BorderThickness="0" Foreground="White" CaretBrush="White"
+                             VerticalContentAlignment="Center" HorizontalContentAlignment="Center" Padding="12,0"
+                             TextChanged="Search_TextChanged"/>
+                </Grid>
+            </Border>
+            <StackPanel x:Name="Chips" Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,14"/>
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Hidden" Margin="0,0,0,120" Focusable="False">
-            <ItemsControl x:Name="List" HorizontalAlignment="Center" MaxWidth="1100" Focusable="False">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <WrapPanel/>
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border Width="150" Height="142" CornerRadius="14" Cursor="Hand"
-                                MouseLeftButtonUp="Item_Click" MouseRightButtonUp="Item_RightClick">
-                            <Border.Style>
-                                <Style TargetType="Border">
-                                    <Setter Property="Background" Value="Transparent"/>
-                                    <Style.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter Property="Background" Value="#26FFFFFF"/>
-                                        </Trigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-                            <StackPanel VerticalAlignment="Center">
-                                <Image Source="{Binding Icon}" Width="78" Height="78" Margin="0,0,0,9"
-                                       RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="{Binding Name}" Foreground="White" TextAlignment="Center"
-                                           TextTrimming="CharacterEllipsis" Margin="8,0"/>
-                            </StackPanel>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
+            <Border Grid.Row="2" ClipToBounds="True">
+                <Canvas x:Name="Viewport">
+                    <StackPanel x:Name="Pages" Orientation="Horizontal">
+                        <StackPanel.RenderTransform>
+                            <TranslateTransform x:Name="Scroll"/>
+                        </StackPanel.RenderTransform>
+                    </StackPanel>
+                </Canvas>
+            </Border>
+            <StackPanel x:Name="Dots" Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Center" Height="22"/>
+        </Grid>
     </Grid>
 </Window>

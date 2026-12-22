@@ -5,14 +5,18 @@ namespace MacDesk;
 
 public partial class SettingsWindow : Window
 {
-    readonly bool loading = true;
+    readonly bool loading = true;   // 填初始值时不触发保存
 
     public SettingsWindow()
     {
         InitializeComponent();
         var c = App.Cfg;
         foreach (ComboBoxItem item in Appearance.Items) if ((string)item.Tag == c.Appearance) Appearance.SelectedItem = item;
-        Wallpaper.IsChecked = c.UseWallpaper;
+        UseWallpaper.IsChecked = c.UseWallpaper;
+        DesktopBoxes.IsChecked = c.DesktopBoxes;
+        SingleClick.IsChecked = c.DesktopSingleClick;
+        DesktopScale.Value = c.DesktopScale;
+        UnifyIcons.IsChecked = c.UnifyIcons;
         IconSize.Value = c.IconSize;
         Magnify.IsChecked = c.Magnify;
         MagnifyScale.Value = c.MagnifyScale;
@@ -27,6 +31,9 @@ public partial class SettingsWindow : Window
     void Read()
     {
         var c = App.Cfg;
+        c.DesktopBoxes = DesktopBoxes.IsChecked == true;
+        c.DesktopSingleClick = SingleClick.IsChecked == true;
+        c.DesktopScale = Math.Round(DesktopScale.Value, 2);
         c.IconSize = Math.Round(IconSize.Value);
         c.Magnify = Magnify.IsChecked == true;
         c.MagnifyScale = Math.Round(MagnifyScale.Value, 2);
@@ -53,12 +60,30 @@ public partial class SettingsWindow : Window
 
     void Wallpaper_Click(object sender, RoutedEventArgs e)
     {
-        App.Cfg.UseWallpaper = Wallpaper.IsChecked == true;
+        App.Cfg.UseWallpaper = UseWallpaper.IsChecked == true;
         App.Cfg.Save();
         SystemTweaks.ApplyWallpaper(App.Cfg.UseWallpaper);
     }
 
     void AutoStart_Click(object sender, RoutedEventArgs e) => SystemTweaks.AutoStart = AutoStart.IsChecked == true;
+
+    void Tab_Checked(object sender, RoutedEventArgs e)
+    {
+        if (PageSystem == null) return;   // 界面还没建完
+        PageDesk.Visibility = sender == TabDesk ? Visibility.Visible : Visibility.Collapsed;
+        PageDock.Visibility = sender == TabDock ? Visibility.Visible : Visibility.Collapsed;
+        PageSystem.Visibility = sender == TabSystem ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void Unify_Click(object sender, RoutedEventArgs e)
+    {
+        App.Cfg.UnifyIcons = UnifyIcons.IsChecked == true;
+        App.Desk.ReloadIcons();
+        App.Pad.ForgetIcons();
+        App.ApplySettings();
+    }
+
+    void ResetBoxes_Click(object sender, RoutedEventArgs e) => App.Desk.ResetBoxes();
 
     void Done_Click(object sender, RoutedEventArgs e) => Close();
 

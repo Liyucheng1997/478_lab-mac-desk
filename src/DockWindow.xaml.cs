@@ -1,19 +1,21 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
 namespace MacDesk;
 
 /// <summary>
-/// 屏幕底部的程序坞。由两个窗口组成：
-/// 一个只负责毛玻璃底板（尺寸正好等于底板），一个透明大窗口负责画图标——
-/// 这样放大的图标可以伸出底板之外，而模糊只发生在底板范围内。
+/// 屏幕底部的程序坞。
+///
+/// 画面全部是合成场景里的贴图（见 GlassScene），这个窗口本身只接收鼠标。
+/// 动画在一个逐帧循环里按真实经过的时间计算，每帧只改贴图的位置和大小，
+/// 所以 60Hz 和 240Hz 屏幕上速度一致。没有动画时循环自动停掉，不占 CPU。
 /// </summary>
 public partial class DockWindow : Window
 {
@@ -22,66 +24,81 @@ public partial class DockWindow : Window
         public string Kind = "app";            // app / launchpad / trash / sep
         public AppEntry App = new();
         public bool Pinned;
-        public FrameworkElement Visual = null!;
-        public Ellipse? Dot;
-        public TranslateTransform Bounce = new();
+        public Glass.Sprite? Icon, Dot;
+        public Glass.Surface? Big, Small;      // 放大时用的大图；静止时用的、和屏幕像素一一对应的小图
         public List<IntPtr> Wins = new();
         public double Scale = 1, X, W;
+        public double Appear;                  // 0→1：新图标从无到有把位置撑开
+        public bool Leaving;
+        public double Shift;                   // 换位置后还没滑到位的距离
+        public double Bounce = -1;             // 弹跳已进行的秒数；-1 表示没在跳
+        public string Id => Kind + "|" + App.Key;
     }
 
     const double BottomMargin = 6;
 
     readonly List<Item> items = new();
     readonly List<string> runOrder = new();     // 未固定的运行中应用，按首次出现的顺序
-    ImageBrush? glass;                          // 模糊后的壁纸，作为底板的「毛玻璃」
+    readonly Stopwatch clock = Stopwatch.StartNew();
+    readonly FrameClock frames;
+    Glass? glass;
+    Glass.Sprite? shadow, face, label;
+    Glass.Surface? shadowTex, faceTex, dotTex, sepTex, labelTex;
+    int shadowCorner;
+    double labelAmt;
+    string labelText = "";
     IntPtr hwnd;
     AppBarReg? reg;
-    double? mouseX;
-    double lastFrac = 0.5;
-    bool rendering, suppressed, autoHidden;
-    Item? hover;
+    double lastFrame, hoverAmt, lastFrac = 0.5, slide = 1, mouseX;
+    bool rendering, inside, suppressed, autoHidden, wideRegion, first = true;
     string signature = "";
     long trashCount = -1;
     DateTime lastInside = DateTime.Now;
 
-    Settings Cfg => App.Cfg;
-    double S => Cfg.IconSize;
-    double BarH => S * 1.3;
+    static Settings Cfg => App.Cfg;
+    static double S => Cfg.IconSize;
+    static double BarH => S * 1.3;
+
+    /// <summary>屏幕底部给程序坞留出的高度。</summary>
+    public double ReservedHeight => Cfg.AutoHideDock ? 12 : BarH + BottomMargin + 4;
 
     public DockWindow()
     {
         InitializeComponent();
+        frames = new FrameClock(OnFrame);
         SourceInitialized += (_, _) =>
         {
             hwnd = new WindowInteropHelper(this).Handle;
             Native.AddExStyle(hwnd, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
             HwndSource.FromHwnd(hwnd)!.AddHook(AppBarReg.Hook);
+            Glass.MakeTransparent(this);
         };
-        // 壁纸换了（包括幻灯片轮播）就重做一次毛玻璃
-        Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
-        {
-            if (e.Category is Microsoft.Win32.UserPreferenceCategory.Desktop or Microsoft.Win32.UserPreferenceCategory.General)
-                Dispatcher.BeginInvoke(ReloadGlass);
-        };
+        Theme.Changed += () => { BuildSkin(); Wake(); };   // 壁纸变化也会触发
+        Microsoft.Win32.SystemEvents.PowerModeChanged += (_, _) => Dispatcher.BeginInvoke(() => { BuildSkin(); Wake(); });   // 节电模式会关掉系统模糊
         Deactivated += (_, _) => MacMenu.Close();
+        MacMenu.StateChanged += Wake;
         App.Tracker.Changed += Sync;
 
-        MouseMove += (_, e) => { mouseX = e.GetPosition(Root).X; StartRender(); };
-        MouseLeave += (_, _) => { mouseX = null; StartRender(); };
-        MouseLeftButtonUp += (_, _) => { if (hover != null) Activate(hover); };
-        MouseRightButtonUp += (_, _) => ShowContextMenu(hover);
+        MouseEnter += (_, _) => Wake();
+        MouseLeave += (_, _) => Wake();
+        MouseMove += OnMove;
+        MouseLeftButtonDown += OnDown;
+        MouseLeftButtonUp += OnUp;
+        LostMouseCapture += (_, _) => { if (dragging != null) DropItem(false); pressed = null; };
+        MouseRightButtonUp += (_, _) => { if (inside) ShowContextMenu(hover); };
 
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         int tick = 0;
-        timer.Tick += (_, _) => { AutoHideTick(); if (++tick % 10 == 0) UpdateTrash(); };
+        timer.Tick += (_, _) => { AutoHideTick(); if (++tick % 14 == 0) { UpdateTrash(); if (Glass.GraphicsLost()) Reload(); } };
         timer.Start();
     }
 
     public void ShowDock()
     {
         PlaceWindow();
-        ReloadGlass();
         Show();
+        glass = Glass.TryAttach(hwnd);
+        BuildSkin();   // 底板要先建，图标才会叠在它上面
         Sync();
         Reconfigure();
     }
@@ -90,7 +107,7 @@ public partial class DockWindow : Window
     {
         double sw = Native.ScreenW / Native.Scale, sh = Native.ScreenH / Native.Scale;
         Width = sw;
-        Height = S * Math.Max(Cfg.MagnifyScale, 1) + S * 0.3 + BottomMargin + 46;
+        Height = S * Math.Max(Cfg.MagnifyScale, 1) + S * 0.9 + BottomMargin + 40;
         Left = 0;
         Top = sh - Height;
     }
@@ -107,78 +124,80 @@ public partial class DockWindow : Window
             reg ??= new AppBarReg(hwnd, Native.ABE_BOTTOM, thickness);
             reg.Thickness = thickness;
             if (reregister) reg.Reregister(); else reg.Register();
-            if (autoHidden) SetAutoHidden(false);
+            autoHidden = false;
         }
-        Layout(true);
+
+        Reload();
     }
 
-    /// <summary>
-    /// 系统自带的亚克力模糊只能是直角矩形，做不出程序坞的大圆角。
-    /// 所以这里把壁纸缩小、高斯模糊成一张小图，底板只显示它对应屏幕位置的那一块。
-    /// </summary>
-    public void ReloadGlass()
+    /// <summary>重新生成并上传所有贴图。</summary>
+    void Reload()
     {
-        try
-        {
-            string file = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\Themes\TranscodedWallpaper");
-            if (!System.IO.File.Exists(file))
-            {
-                var sb = new System.Text.StringBuilder(520);
-                Native.SystemParametersInfoW(0x73, (uint)sb.Capacity, sb, 0);
-                file = sb.ToString();
-            }
-            if (!System.IO.File.Exists(file)) throw new System.IO.FileNotFoundException();
+        BuildSkin();
+        foreach (var it in items) LoadIcon(it);
+        PlaceGlass();
+        SetRegion(wideRegion, true);
+        Wake();
+    }
 
-            var src = new System.Windows.Media.Imaging.BitmapImage();
-            using (var fs = new System.IO.FileStream(file, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite))
-            {
-                src.BeginInit();
-                src.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-                src.DecodePixelWidth = 640;
-                src.StreamSource = fs;
-                src.EndInit();
-            }
-            src.Freeze();
+    static double Radius => S * 0.36;
 
-            int w = 480, h = Math.Max(1, 480 * Native.ScreenH / Native.ScreenW), m = 60;
-            // 镜像平铺一圈，免得模糊时屏幕边缘渗进透明色
-            var tile = new ImageBrush(src) { Stretch = Stretch.UniformToFill, TileMode = TileMode.FlipXY, Viewport = new Rect(0, 0, w, h), ViewportUnits = BrushMappingMode.Absolute };
-            var inner = new DrawingVisual { Effect = new System.Windows.Media.Effects.BlurEffect { Radius = 22, RenderingBias = System.Windows.Media.Effects.RenderingBias.Quality } };
-            using (var dc = inner.RenderOpen()) dc.DrawRectangle(tile, null, new Rect(-m, -m, w + m * 2, h + m * 2));
-            var outer = new DrawingVisual();
-            outer.Children.Add(inner);
-            var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-            bmp.Render(outer);
-            bmp.Freeze();
-            glass = new ImageBrush(bmp) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox };
-            BarShape.Background = glass;
-        }
-        catch
-        {
-            glass = null;
-            BarShape.Background = new SolidColorBrush(Color.FromRgb(0x80, 0x88, 0x90));   // 纯色桌面等取不到壁纸的情况
-        }
-        Layout(true);
+    /// <summary>底板、投影、圆点、分隔线的贴图；颜色跟着外观和壁纸走。</summary>
+    void BuildSkin()
+    {
+        if (glass == null) return;
+        bool live = Glass.Available;
+        glass.ShowBackdrop(live);
+
+        // 底板只画一小段，中间用九宫格拉伸到需要的宽度
+        var tint = new Border { CornerRadius = new CornerRadius(Radius), BorderThickness = new Thickness(1) };
+        tint.SetResourceReference(Border.BackgroundProperty, live ? "DockTint" : "MenuSolid");   // 系统关了模糊时用不透明底色
+        tint.SetResourceReference(Border.BorderBrushProperty, "GlassEdge");
+        var sheen = new Border { CornerRadius = new CornerRadius(Radius - 1), Margin = new Thickness(1) };
+        sheen.SetResourceReference(Border.BackgroundProperty, "GlassSheen");
+        Swap(ref faceTex, new Glass.Surface(Glass.Snapshot(new Grid { Children = { tint, sheen } }, Radius * 2 + 8, BarH)));
+
+        var (bmp, corner) = SoftShadow.Texture(Radius, 24, 7, 0.32);
+        shadowCorner = corner;
+        Swap(ref shadowTex, new Glass.Surface(bmp));
+
+        var dot = new Ellipse { Width = 4, Height = 4 };
+        dot.SetResourceReference(Shape.FillProperty, "DockDot");
+        Swap(ref dotTex, new Glass.Surface(Glass.Snapshot(dot, 4, 4)));
+        var sep = new Rectangle();
+        sep.SetResourceReference(Shape.FillProperty, "DockSep");
+        Swap(ref sepTex, new Glass.Surface(Glass.Snapshot(sep, 2, 2)));
+
+        float s = (float)Native.Scale;
+        shadow ??= glass.AddSprite();
+        face ??= glass.AddSprite();
+        shadow.SetImage(shadowTex!, corner, corner);
+        face.SetImage(faceTex!, (float)(Radius + 1) * s);
+        foreach (var it in items) { it.Dot?.SetImage(dotTex!); if (it.Kind == "sep") it.Icon?.SetImage(sepTex!); }
+        labelText = "";
+    }
+
+    static void Swap(ref Glass.Surface? slot, Glass.Surface next) { slot?.Dispose(); slot = next; }
+
+    const double Headroom = 170;   // 合成窗口比输入窗口高出的部分，拖着图标往上移时不会被切掉
+
+    void PlaceGlass()
+    {
+        double s = Native.Scale;
+        glass?.Place((int)Math.Round(Left * s), (int)Math.Round((Top - Headroom) * s), (int)Math.Round(Width * s), (int)Math.Round((Height + Headroom) * s), IsVisible);
     }
 
     public void Unregister() { reg?.Remove(); reg = null; }
 
-    public void SetSuppressed(bool on) { suppressed = on; ApplyVisibility(); }
-
-    void SetAutoHidden(bool on) { autoHidden = on; ApplyVisibility(); }
-
-    void ApplyVisibility()
-    {
-        bool show = !suppressed && !autoHidden;
-        if (show == IsVisible) return;
-        if (show) { Show(); Layout(true); BringToTop(); }
-        else { MacMenu.Close(); Hide(); }
-    }
+    /// <summary>有全屏应用时让开。</summary>
+    public void SetSuppressed(bool on) { suppressed = on; Wake(); }
 
     public void BringToTop()
     {
+        if (!IsVisible) return;
         const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE;
         Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, 0, 0, 0, 0, flags);
+        PlaceGlass();
     }
 
     void AutoHideTick()
@@ -186,18 +205,32 @@ public partial class DockWindow : Window
         if (!Cfg.AutoHideDock || suppressed) return;
         Native.GetCursorPos(out var p);
         int zone = (int)((BarH + BottomMargin + 30) * Native.Scale);
-        bool atEdge = p.Y >= Native.ScreenH - 2;
-        bool inside = p.Y >= Native.ScreenH - zone;
-        if (autoHidden) { if (atEdge) { lastInside = DateTime.Now; SetAutoHidden(false); } }
-        else if (inside || MacMenu.IsOpen || App.Pad.IsVisible) lastInside = DateTime.Now;
-        else if ((DateTime.Now - lastInside).TotalSeconds > 0.8) SetAutoHidden(true);
+        bool onScreen = p.X >= 0 && p.X < Native.ScreenW && p.Y < Native.ScreenH + 2;
+        if (autoHidden) { if (onScreen && p.Y >= Native.ScreenH - 2) { lastInside = DateTime.Now; autoHidden = false; Wake(); } }
+        else if ((onScreen && p.Y >= Native.ScreenH - zone) || MacMenu.IsOpen || App.Pad?.IsVisible == true || dragging != null) lastInside = DateTime.Now;
+        else if ((DateTime.Now - lastInside).TotalSeconds > 0.5) { autoHidden = true; Wake(); }
+    }
+
+    /// <summary>
+    /// 平时把窗口裁剪到正好等于底板，不挡后面窗口的点击；鼠标进来后放宽，让放大的图标也能点到。
+    /// 只在进出时各切换一次，不会每帧都做。
+    /// </summary>
+    void SetRegion(bool wide, bool force = false)
+    {
+        if (hwnd == IntPtr.Zero || (wide == wideRegion && !force)) return;
+        wideRegion = wide;
+        double s = Native.Scale, max = Cfg.Magnify ? Math.Max(1, Cfg.MagnifyScale) : 1;
+        double w = items.Sum(i => BaseW(i) + IconGap) + S * 0.26, h = BarH + BottomMargin;
+        if (wide) { w += S * 6 * (max - 1) + 20; h += S * (max - 1); }
+        Native.SetWindowRgn(hwnd, dragging != null ? IntPtr.Zero : Native.CreateRectRgn((int)((Width - w) / 2 * s), (int)((Height - h) * s), (int)((Width + w) / 2 * s), (int)(Height * s) + 4), false);
     }
 
     // ---------- 内容同步 ----------
 
-    /// <summary>根据「固定的应用 + 正在运行的窗口」更新图标列表。</summary>
+    /// <summary>根据「固定的应用 + 正在运行的窗口」更新图标列表；已有的图标原地保留，新的长出来，没了的缩回去。</summary>
     void Sync()
     {
+        if (dragging != null) return;
         var pinned = Cfg.Pinned ?? new();
         var groups = App.Tracker.Windows.GroupBy(w => w.Key).ToDictionary(g => g.Key, g => g.ToList());
         var pinnedKeys = pinned.Select(p => p.Key).ToHashSet();
@@ -205,78 +238,122 @@ public partial class DockWindow : Window
         foreach (var k in groups.Keys) if (!pinnedKeys.Contains(k) && !runOrder.Contains(k)) runOrder.Add(k);
 
         string sig = string.Join("|", pinned.Select(p => p.Key)) + "#" + string.Join("|", runOrder);
-        if (sig != signature)
+        bool changed = sig != signature;
+        if (changed)
         {
             signature = sig;
-            foreach (var it in items) { Root.Children.Remove(it.Visual); if (it.Dot != null) Root.Children.Remove(it.Dot); }
-            var old = items.Where(i => i.Kind != "sep").ToDictionary(i => i.Kind + i.App.Key, i => i.Scale);
-            items.Clear();
-            hover = null;
-
-            foreach (var p in pinned) Add(new Item { Kind = p.Path == "macdesk:launchpad" ? "launchpad" : "app", App = p, Pinned = true });
-            if (runOrder.Count > 0) Add(new Item { Kind = "sep" });
+            var want = new List<Item>();
+            foreach (var p in pinned) want.Add(new Item { Kind = p.Path == "macdesk:launchpad" ? "launchpad" : "app", App = p, Pinned = true });
+            if (runOrder.Count > 0) want.Add(new Item { Kind = "sep", App = new AppEntry { Key = "run" } });
             foreach (var k in runOrder)
             {
                 var w = groups[k][0];
-                Add(new Item { App = new AppEntry { Name = App.Tracker.NameFor(w), Key = k, Path = w.Aumid != null ? "shell:AppsFolder\\" + w.Aumid : w.Exe } });
+                want.Add(new Item { App = new AppEntry { Name = App.Tracker.NameFor(w), Key = k, Path = w.Aumid != null ? "shell:AppsFolder\\" + w.Aumid : w.Exe } });
             }
-            Add(new Item { Kind = "sep" });
-            Add(new Item { Kind = "trash", App = new AppEntry { Name = "废纸篓", Path = "shell:RecycleBinFolder", Key = "macdesk:trash" } });
-            foreach (var it in items) if (it.Kind != "sep" && old.TryGetValue(it.Kind + it.App.Key, out double sc)) it.Scale = sc;
+            want.Add(new Item { Kind = "sep", App = new AppEntry { Key = "trash" } });
+            want.Add(new Item { Kind = "trash", App = new AppEntry { Name = "废纸篓", Path = DesktopItems.Trash, Key = "macdesk:trash" } });
+            Merge(want);
         }
 
         foreach (var it in items)
         {
             if (it.Kind != "app") continue;
             it.Wins = groups.TryGetValue(it.App.Key, out var ws) ? ws.Select(w => w.Hwnd).ToList() : new();
-            if (it.Dot != null) it.Dot.Visibility = it.Wins.Count > 0 ? Visibility.Visible : Visibility.Hidden;
         }
-        Layout(true);
+        if (changed) SetRegion(wideRegion, true);
+        Wake();
     }
 
-    void Add(Item it)
+    void Merge(List<Item> want)
     {
-        switch (it.Kind)
+        var old = items.ToDictionary(i => i.Id);
+        var before = items.ToList();
+        var next = new List<Item>();
+        foreach (var w in want)
         {
-            case "sep":
-                var line = new Rectangle { Width = 1, IsHitTestVisible = false };
-                line.SetResourceReference(Shape.FillProperty, "MenuBorder");
-                it.Visual = line;
-                break;
-            case "launchpad":
-                it.Visual = LaunchpadIcon();
-                break;
-            default:
-                var img = new Image { Source = ShellUtil.GetIcon(ShellUtil.IconPath(it.App), 256, it.Kind != "trash") };
-                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-                it.Visual = img;
-                break;
+            if (old.Remove(w.Id, out var it)) { it.App = w.App; it.Pinned = w.Pinned; it.Leaving = false; }
+            else
+            {
+                it = w;
+                it.Appear = first ? 1 : 0;
+                Build(it);
+            }
+            next.Add(it);
         }
-        it.Visual.RenderTransform = it.Bounce;
-        Root.Children.Add(it.Visual);
+        // 消失的图标留在原来的邻居后面，缩完再删
+        foreach (var gone in old.Values)
+        {
+            gone.Leaving = true;
+            int at = 0;
+            for (int j = before.IndexOf(gone) - 1; j >= 0; j--) { int k = next.IndexOf(before[j]); if (k >= 0) { at = k + 1; break; } }
+            next.Insert(at, gone);
+        }
+        items.Clear();
+        items.AddRange(next);
+        first = false;
+    }
+
+    void Build(Item it)
+    {
+        if (glass == null) return;
+        it.Icon = glass.AddSprite();
+        if (it.Kind == "sep") { if (sepTex != null) it.Icon.SetImage(sepTex); return; }
         if (it.Kind == "app")
         {
-            it.Dot = new Ellipse { Width = 4, Height = 4, IsHitTestVisible = false, Visibility = Visibility.Hidden };
-            it.Dot.SetResourceReference(Shape.FillProperty, "Fg");
-            Root.Children.Add(it.Dot);
+            it.Dot = glass.AddSprite();
+            it.Dot.Opacity = 0;
+            if (dotTex != null) it.Dot.SetImage(dotTex);
         }
-        items.Add(it);
+        LoadIcon(it);
+    }
+
+    void LoadIcon(Item it)
+    {
+        if (it.Icon == null || it.Kind == "sep") return;
+        int px = IconFactory.Fit(S * (Cfg.Magnify ? Math.Max(1, Cfg.MagnifyScale) : 1));
+        void Use(ImageSource src)
+        {
+            if (it.Icon == null) return;
+            Glass.Surface? big = it.Big, small = it.Small;
+            it.Big = new Glass.Surface(Glass.Resize(src, px));
+            it.Small = new Glass.Surface(Glass.Resize(src, (int)Math.Round(S * Native.Scale)));
+            it.Icon.SetImage(it.Small);
+            big?.Dispose(); small?.Dispose();
+            Wake();
+        }
+        if (it.Kind == "launchpad") Use(LaunchpadIcon(px));
+        else if (it.Kind == "trash") { if (ShellUtil.GetIcon(DesktopItems.Trash, 256, false) is { } bin) Use(bin); }
+        else IconFactory.Get(it.App.Path, px, true, Use);
+    }
+
+    void Discard(Item it)
+    {
+        it.Icon?.Remove(); it.Dot?.Remove();
+        it.Icon = it.Dot = null;
+        it.Big?.Dispose(); it.Small?.Dispose();
+        items.Remove(it);
     }
 
     /// <summary>自绘的启动台图标：浅灰圆角底板上九个彩色方块。</summary>
-    static FrameworkElement LaunchpadIcon()
+    static ImageSource LaunchpadIcon(int px)
     {
         string[] colors = ["#FF5F57", "#FEBC2E", "#28C840", "#0A84FF", "#BF5AF2", "#FF9F0A", "#64D2FF", "#FF375F", "#30D158"];
-        var grid = new UniformGrid { Rows = 3, Columns = 3, Margin = new Thickness(17) };
-        foreach (var c in colors)
-            grid.Children.Add(new Border { CornerRadius = new CornerRadius(5), Margin = new Thickness(3.5), Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(c)) });
-        var plate = new Border
+        var root = new DrawingVisual();
+        var under = new DrawingVisual();
+        IconFactory.DrawShadow(under, px);
+        root.Children.Add(under);
+        var top = new DrawingVisual();
+        double side = px * IconFactory.TileRatio, x0 = (px - side) / 2, y0 = x0 - px * 0.01;
+        using (var dc = top.RenderOpen())
         {
-            Width = 100, Height = 100, CornerRadius = new CornerRadius(23), Child = grid,
-            Background = new LinearGradientBrush(Color.FromRgb(0xF7, 0xF7, 0xF9), Color.FromRgb(0xC8, 0xCA, 0xD2), 90),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0, 0, 0)), BorderThickness = new Thickness(0.8),
-        };
-        return new Viewbox { Child = new Border { Padding = new Thickness(5), Child = plate } };
+            dc.DrawGeometry(new LinearGradientBrush(Color.FromRgb(0xFB, 0xFB, 0xFD), Color.FromRgb(0xD4, 0xD6, 0xDE), 90), null, IconFactory.Squircle(new Rect(x0, y0, side, side)));
+            double cell = side * 0.19, gap = side * 0.055, start = (side - cell * 3 - gap * 2) / 2;
+            for (int i = 0; i < 9; i++)
+                dc.DrawGeometry(new SolidColorBrush((Color)ColorConverter.ConvertFromString(colors[i])), null,
+                    IconFactory.Squircle(new Rect(x0 + start + i % 3 * (cell + gap), y0 + start + i / 3 * (cell + gap), cell, cell)));
+        }
+        root.Children.Add(top);
+        return IconFactory.Bake(root, px);
     }
 
     void UpdateTrash()
@@ -285,119 +362,272 @@ public partial class DockWindow : Window
         if (Native.SHQueryRecycleBinW(null, ref info) != 0 || info.i64NumItems == trashCount) return;
         bool stateChanged = trashCount < 0 || (trashCount == 0) != (info.i64NumItems == 0);
         trashCount = info.i64NumItems;
-        if (stateChanged && items.FirstOrDefault(i => i.Kind == "trash")?.Visual is Image img)
-            img.Source = ShellUtil.GetIcon("shell:RecycleBinFolder", 256, false);
+        if (stateChanged && items.FirstOrDefault(i => i.Kind == "trash") is { } trash) LoadIcon(trash);
     }
 
-    // ---------- 布局与放大动画 ----------
+    // ---------- 逐帧动画 ----------
 
-    void StartRender()
+    /// <summary>让逐帧循环转起来；到位后它会自己停。</summary>
+    void Wake()
     {
-        if (rendering) return;
+        if (rendering || hwnd == IntPtr.Zero) return;
         rendering = true;
-        CompositionTarget.Rendering += OnRender;
+        lastFrame = clock.Elapsed.TotalSeconds;
+        frames.Start();
     }
 
-    void OnRender(object? sender, EventArgs e)
+    void OnFrame()
     {
-        if (Layout(false)) { CompositionTarget.Rendering -= OnRender; rendering = false; }
+        double now = clock.Elapsed.TotalSeconds, dt = Math.Min(now - lastFrame, 0.05);
+        if (dt < 0.0005) return;
+        lastFrame = now;
+        if (!Step(dt)) return;
+        frames.Stop();
+        rendering = false;
     }
 
-    double BaseW(Item it) => it.Kind == "sep" ? S * 0.22 : S;
-
-    /// <returns>动画是否已经到位。</returns>
-    bool Layout(bool snap)
+    /// <summary>按时间常数逼近目标，结果与帧率无关。</summary>
+    static bool Approach(ref double v, double target, double dt, double speed, double eps = 0.002)
     {
-        if (items.Count == 0 || hwnd == IntPtr.Zero) return true;
-        double gap = S * 0.1, padX = S * 0.16, padTop = S * 0.1, padBot = S * 0.2;
-        double maxScale = Cfg.Magnify ? Math.Max(1, Cfg.MagnifyScale) : 1;
-        double baseline = Height - BottomMargin - padBot;
-        double w0 = items.Sum(BaseW) + gap * (items.Count - 1);
-        double x0 = (Width - w0) / 2;
+        v += (target - v) * (1 - Math.Exp(-dt * speed));
+        if (Math.Abs(target - v) > eps) return false;
+        v = target;
+        return true;
+    }
 
-        // 1. 每个图标的目标放大倍数：离鼠标越近越大，余弦衰减
+    static double BaseW(Item it) => it.Kind == "sep" ? S * 0.26 : S;
+    static double IconGap => S * 0.03;
+
+    /// <returns>所有动画是否都已到位。</returns>
+    bool Step(double dt)
+    {
+        if (items.Count == 0) return true;
         bool settled = true;
-        double cx = x0, range = S * 2.8;
-        hover = null;
+
+        // 显示 / 隐藏：整条滑进滑出
+        bool hide = suppressed || autoHidden;
+        if (!hide && !IsVisible) { Show(); BringToTop(); }
+        settled &= Approach(ref slide, hide ? 1 : 0, dt, hide ? 14 : 16, 0.004);
+        double s = Native.Scale;
+        glass?.SetOffset(0, slide * (BarH + BottomMargin + 34) * s);
+        if (hide && slide == 1)
+        {
+            inside = false; labelAmt = 0; hoverAmt = 0;
+            if (IsVisible) { MacMenu.Close(); Hide(); PlaceGlass(); }
+            return true;
+        }
+
+        // 直接读光标位置，比等鼠标消息少一帧延迟
+        Native.GetCursorPos(out var cur);
+        mouseX = cur.X / s - Left;
+        double my = cur.Y / s - Top, zoneTop = Height - BottomMargin - BarH - hoverAmt * S * ((Cfg.Magnify ? Math.Max(1, Cfg.MagnifyScale) : 1) - 1) * 0.8;
+        // 放大时有效范围跟着变高，鼠标停在大图标上不会掉出去
+        inside = !hide && IsMouseOver && mouseX >= barX && mouseX <= barX + barWidth && my >= zoneTop;
+        if (IsMouseOver) settled = false;   // 鼠标还在上面就一直转，免得走走停停，每次重新启动都丢一帧
+
+        bool magnify = inside && dragging == null;
+        settled &= Approach(ref hoverAmt, magnify ? 1 : 0, dt, magnify ? 17 : 13);
+        SetRegion(inside || hoverAmt > 0 || dragging != null);
+
+        // 1. 每个图标的放大倍数：离鼠标越近越大，余弦衰减。鼠标位置直接参与计算、不做平滑，所以完全跟手；
+        //    平滑的只有进出时的整体强度 hoverAmt。
+        double gap = IconGap, padX = S * 0.13, padBot = S * 0.17, padTop = BarH - S - padBot;
+        double maxScale = Cfg.Magnify ? Math.Max(1, Cfg.MagnifyScale) : 1, range = S * 2.9;
+        double baseline = Height - BottomMargin - padBot;
+        double w0 = 0;
         foreach (var it in items)
         {
-            double bw = BaseW(it), center = cx + bw / 2;
-            cx += bw + gap;
-            double target = 1;
-            if (mouseX is double mx && it.Kind != "sep")
-            {
-                double d = Math.Abs(mx - center);
-                if (d < range && maxScale > 1) target = 1 + (maxScale - 1) * (Math.Cos(Math.PI * d / range) + 1) / 2;
-            }
-            if (snap) it.Scale = target;
-            else
-            {
-                it.Scale += (target - it.Scale) * 0.3;
-                if (Math.Abs(target - it.Scale) < 0.004) it.Scale = target; else settled = false;
-            }
+            settled &= Approach(ref it.Appear, it.Leaving ? 0 : 1, dt, 13);
+            settled &= Approach(ref it.Shift, 0, dt, 15, 0.2);
+        }
+        foreach (var gone in items.Where(i => i.Leaving && i.Appear == 0).ToList())
+            Discard(gone);
+        foreach (var it in items) w0 += (BaseW(it) + gap) * it.Appear;
+        w0 -= gap;
+        double x0 = (Width - w0) / 2, cx = x0, w1 = -gap;
+        foreach (var it in items)
+        {
+            double bw = BaseW(it) * it.Appear, d = Math.Abs(mouseX - cx - bw / 2);
+            cx += bw + gap * it.Appear;
+            it.Scale = it.Kind != "sep" && d < range ? 1 + (maxScale - 1) * hoverAmt * (Math.Cos(Math.PI * d / range) + 1) / 2 : 1;
+            it.W = bw * it.Scale;
+            w1 += it.W + gap * it.Appear;
         }
 
         // 2. 以鼠标所在比例为锚点向两边撑开
-        double w1 = items.Sum(i => BaseW(i) * (i.Kind == "sep" ? 1 : i.Scale)) + gap * (items.Count - 1);
-        if (mouseX is double m) lastFrac = Math.Clamp((m - x0) / w0, 0, 1);
-        double x = x0 - (w1 - w0) * lastFrac;
-        double barLeft = x - padX, barW = w1 + padX * 2, barTop = baseline - S - padTop;
-
+        if (magnify) lastFrac = Math.Clamp((mouseX - x0) / w0, 0, 1);
+        double x = x0 - (w1 - w0) * lastFrac, top = Headroom;
+        double barLeft = barX = x - padX, barW = barWidth = w1 + padX * 2, barTop = baseline - S - padTop;
+        bool still = hoverAmt == 0;
+        // 静止时对齐到整像素，图标最清晰；运动中保留小数，移动才顺滑
+        double Snap(double v) => still ? Math.Round(v * s) : v * s;
+        hover = null;
         foreach (var it in items)
         {
-            double w = BaseW(it) * (it.Kind == "sep" ? 1 : it.Scale);
-            it.X = x; it.W = w;
+            it.X = x;
+            double dx = x + it.Shift, dy = 0;
             if (it.Kind == "sep")
             {
-                it.Visual.Height = S * 0.84;
-                Canvas.SetLeft(it.Visual, x + w / 2);
-                Canvas.SetTop(it.Visual, baseline - S * 0.92);
+                it.Icon?.Place(Math.Round((dx + it.W / 2) * s), (top + baseline - S * 0.89) * s, Math.Max(1, Math.Round(s)), S * 0.78 * s);
+                if (it.Icon != null) it.Icon.Opacity = it.Appear;
             }
             else
             {
-                it.Visual.Width = it.Visual.Height = w;
-                Canvas.SetLeft(it.Visual, x);
-                Canvas.SetTop(it.Visual, baseline - w);
-                if (it.Dot != null) { Canvas.SetLeft(it.Dot, x + w / 2 - 2); Canvas.SetTop(it.Dot, baseline + padBot * 0.32); }
-                if (mouseX is double mx2 && mx2 >= x - gap / 2 && mx2 < x + w + gap / 2) hover = it;
+                if (it.Bounce >= 0)
+                {
+                    // 启动时弹跳：每 0.62 秒一下；窗口出现后把当前这一下跳完就停
+                    const double period = 0.62;
+                    int prev = (int)(it.Bounce / period);
+                    it.Bounce += dt;
+                    double t = it.Bounce % period / period;
+                    dy = -S * 0.5 * 4 * t * (1 - t);
+                    if (prev != (int)(it.Bounce / period) && (it.Wins.Count > 0 || it.Bounce > period * 7)) { it.Bounce = -1; dy = 0; }
+                    settled = false;
+                }
+                if (it.Icon != null)
+                {
+                    bool exact = still && it.Scale == 1 && it.Appear == 1;
+                    if ((exact ? it.Small : it.Big) is { Ptr: not 0 } tex) it.Icon.SetImage(tex);
+                    double size = exact ? Math.Round(S * s) : it.W * s;
+                    if (it == dragging) it.Icon.Place(dragX * s, (top + dragY) * s, size, size);
+                    else it.Icon.Place(Snap(dx), Snap(top + baseline - it.W + dy), size, size);
+                    it.Icon.Opacity = it.Appear;
+                }
+                if (it.Dot != null)
+                {
+                    it.Dot.Place(Snap(dx + it.W / 2 - 2), Snap(top + baseline + padBot * 0.36), 4 * s, 4 * s);
+                    it.Dot.Opacity = it == dragging || it.Wins.Count == 0 ? 0 : it.Appear;
+                }
+                if (inside && mouseX >= x - gap / 2 && mouseX < x + it.W + gap / 2 && !it.Leaving) hover = it;
             }
-            x += w + gap;
+            x += it.W + gap * it.Appear;
         }
 
-        BarShape.Width = barW; BarShape.Height = BarH;
-        BarShape.CornerRadius = BarTint.CornerRadius = new CornerRadius(S * 0.36);
-        Canvas.SetLeft(BarShape, barLeft); Canvas.SetTop(BarShape, barTop);
-        Hit.Width = barW; Hit.Height = Height - barTop + 4;
-        Canvas.SetLeft(Hit, barLeft); Canvas.SetTop(Hit, barTop - 4);
-
-        if (hover != null && !MacMenu.IsOpen)
-        {
-            NameText.Text = hover.App.Name;
-            NameLabel.Visibility = Visibility.Visible;
-            NameLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            Canvas.SetLeft(NameLabel, hover.X + hover.W / 2 - NameLabel.DesiredSize.Width / 2);
-            Canvas.SetTop(NameLabel, baseline - hover.W - NameLabel.DesiredSize.Height - 10);
-        }
-        else NameLabel.Visibility = Visibility.Collapsed;
-
-        // 3. 毛玻璃只取模糊壁纸里正对着底板的那一块
+        // 3. 底板、投影、玻璃
         if (glass != null)
         {
-            double sh = Native.ScreenH / Native.Scale;
-            glass.Viewbox = new Rect(barLeft / Width, (Top + barTop) / sh, barW / Width, BarH / sh);
+            double bx = Snap(barLeft), by = Math.Round((top + barTop) * s), bw = Snap(barW), bh = Math.Round(BarH * s), pad = (24 + 7) * s;
+            glass.SetRect(bx, by, bw, bh, Radius * s);
+            face?.Place(bx, by, bw, bh);
+            shadow?.Place(bx - pad, by - pad, bw + pad * 2, bh + pad * 2);
         }
-        return settled;
+
+        // 4. 名字气泡
+        var named = dragging ?? (MacMenu.IsOpen ? null : hover);
+        if (named != null)
+        {
+            MakeLabel(dragOut ? "松开即可移除" : named.App.Name);
+            double lx = named == dragging ? dragX + S / 2 : named.X + named.W / 2, ly = named == dragging ? dragY : baseline - named.W;
+            if (labelTex != null) label?.Place(lx * s - labelTex.W / 2.0, (top + ly - 6) * s - labelTex.H, labelTex.W, labelTex.H);
+        }
+        settled &= Approach(ref labelAmt, named != null ? 1 : 0, dt, named != null ? 30 : 20, 0.01);
+        if (label != null) label.Opacity = labelAmt;
+        return settled && dragging == null;
     }
 
-    // ---------- 交互 ----------
+    double barX, barWidth = 1;
+
+    void MakeLabel(string text)
+    {
+        if (text == labelText || glass == null) return;
+        labelText = text;
+        var t = new TextBlock { Text = text, FontSize = 13, FontFamily = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI") };
+        t.SetResourceReference(TextBlock.ForegroundProperty, "MenuFg");
+        var b = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(11, 5, 11, 6), BorderThickness = new Thickness(1), Child = t };
+        b.SetResourceReference(Border.BackgroundProperty, "MenuSolid");
+        b.SetResourceReference(Border.BorderBrushProperty, "MenuBorder");
+        b.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var next = new Glass.Surface(Glass.Snapshot(b, Math.Ceiling(b.DesiredSize.Width), Math.Ceiling(b.DesiredSize.Height)));
+        if (label == null) label = glass.AddSprite(); else label.ToFront();
+        label.SetImage(next);
+        Swap(ref labelTex, next);
+    }
+
+    // ---------- 点击、拖动排序 ----------
+
+    Item? hover, pressed, dragging;
+    Point pressPt;
+    double dragX, dragY;
+    bool dragOut;
+
+    void OnDown(object sender, MouseButtonEventArgs e)
+    {
+        MacMenu.Close();
+        if (hover == null) return;
+        var target = hover;
+        CaptureMouse();
+        pressed = target;
+        pressPt = e.GetPosition(Root);
+    }
+
+    void OnMove(object sender, MouseEventArgs e)
+    {
+        Wake();
+        if (pressed == null || e.LeftButton != MouseButtonState.Pressed) return;
+        var p = e.GetPosition(Root);
+        if (dragging == null)
+        {
+            if (!pressed.Pinned || (p - pressPt).Length < 8) return;
+            dragging = pressed;
+            dragging.Icon?.ToFront();
+            SetRegion(true, true);
+        }
+        dragX = p.X - S / 2;
+        dragY = Math.Min(p.Y - S / 2, Height - BottomMargin - S);
+        dragOut = p.Y < Height - BottomMargin - BarH - S * 0.5;
+
+        // 越过相邻图标的中线就换位，被挤开的图标平滑滑过去
+        int from = items.IndexOf(dragging);
+        if (from < 0) return;
+        for (int i = 0; i < items.Count; i++)
+        {
+            var it = items[i];
+            if (it == dragging || !it.Pinned || it.Leaving) continue;
+            double mid = it.X + it.W / 2;
+            if (!(i < from && p.X < mid) && !(i > from && p.X > mid)) continue;
+            double step = dragging.W + IconGap;
+            if (i > from) for (int j = from + 1; j <= i; j++) items[j].Shift += step;
+            else for (int j = i; j < from; j++) items[j].Shift -= step;
+            items.RemoveAt(from);
+            items.Insert(i, dragging);
+            break;
+        }
+    }
+
+    void OnUp(object sender, MouseButtonEventArgs e)
+    {
+        var target = pressed;
+        bool wasDrag = dragging != null;
+        if (wasDrag) DropItem(true);
+        pressed = null;
+        ReleaseMouseCapture();
+        if (!wasDrag && target != null && target == hover) Activate(target);
+    }
+
+    void DropItem(bool commit)
+    {
+        var it = dragging!;
+        bool remove = commit && dragOut;
+        dragging = null;
+        dragOut = false;
+        SetRegion(true, true);
+        it.Shift = dragX - it.X;
+        if (remove) { Unpin(it); return; }
+        var order = items.Where(i => i.Pinned).Select(i => i.App.Key).ToList();
+        Cfg.Pinned = Cfg.Pinned!.OrderBy(p => { int i = order.IndexOf(p.Key); return i < 0 ? int.MaxValue : i; }).ToList();
+        Cfg.Save();
+        Sync();
+    }
 
     void Activate(Item it)
     {
         switch (it.Kind)
         {
             case "launchpad": App.Pad.Toggle(); return;
-            case "trash": ShellUtil.Launch("shell:RecycleBinFolder"); return;
+            case "trash": ShellUtil.Launch(DesktopItems.Trash); return;
+            case "sep": return;
         }
+        App.Pad.Dismiss();
         var wins = it.Wins.Where(Native.IsWindow).ToList();
         if (wins.Count == 0) { Launch(it); return; }
 
@@ -415,12 +645,8 @@ public partial class DockWindow : Window
     void Launch(Item it)
     {
         ShellUtil.Launch(it.App.Path);
-        var anim = new DoubleAnimation(0, -S * 0.42, TimeSpan.FromMilliseconds(260))
-        {
-            AutoReverse = true, RepeatBehavior = new RepeatBehavior(3),
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
-        };
-        it.Bounce.BeginAnimation(TranslateTransform.YProperty, anim);
+        if (it.Bounce < 0) it.Bounce = 0;
+        Wake();
     }
 
     void ShowContextMenu(Item? it)
@@ -435,7 +661,7 @@ public partial class DockWindow : Window
         }
         else if (it.Kind == "trash")
         {
-            menu.Add(new("打开", () => ShellUtil.Launch("shell:RecycleBinFolder")));
+            menu.Add(new("打开", () => ShellUtil.Launch(DesktopItems.Trash)));
             menu.Add(new("清倒废纸篓…", () => { Native.SHEmptyRecycleBinW(IntPtr.Zero, null, 0); UpdateTrash(); }, Enabled: trashCount != 0));
         }
         else
@@ -458,8 +684,9 @@ public partial class DockWindow : Window
         }
         // 本窗口平时不抢焦点；开菜单时主动拿一下，这样点别处就能靠失去焦点把菜单关掉。
         Native.SetForegroundWindow(hwnd);
-        NameLabel.Visibility = Visibility.Collapsed;
-        MacMenu.Show(it?.Visual ?? (FrameworkElement)BarShape, menu, PlacementMode.Top);
+        // 贴着（可能正放大着的）图标顶部弹出，不盖住图标
+        double foot = Math.Min(Height - BottomMargin - BarH, Height - BottomMargin - S * 0.17 - (it?.W ?? 0));
+        MacMenu.Show(Root, menu, PlacementMode.Top, new Point(it != null ? it.X + it.W / 2 : mouseX, Top + foot));
     }
 
     public void Pin(AppEntry app)

@@ -12,6 +12,7 @@ public partial class App : Application
     public static MenuBarWindow Bar = null!;
     public static DockWindow Dock = null!;
     public static LaunchpadWindow Pad = null!;
+    public static DesktopWindow Desk = null!;
 
     static Mutex? mutex;
     static SettingsWindow? settingsWindow;
@@ -22,8 +23,8 @@ public partial class App : Application
         base.OnStartup(e);
         Cfg = Settings.Load();
 
-        // 应急开关：MacDesk.exe --restore 只把任务栏恢复原状然后退出。
-        if (e.Args.Contains("--restore")) { SystemTweaks.RestoreTaskbar(); Shutdown(); return; }
+        // 应急开关：MacDesk.exe --restore 只把任务栏和桌面图标恢复原状然后退出。
+        if (e.Args.Contains("--restore")) { SystemTweaks.RestoreTaskbar(); SystemTweaks.ShowDesktopIcons(true); Shutdown(); return; }
 
         // MacDesk.exe --quit：通知正在运行的那一个正常退出（会恢复任务栏）。
         var quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "MacDesk.QuitSignal");
@@ -34,9 +35,10 @@ public partial class App : Application
         new Thread(() => { quitSignal.WaitOne(); Dispatcher.BeginInvoke(Quit); }) { IsBackground = true }.Start();
 
         DispatcherUnhandledException += (_, a) => { Log(a.Exception); a.Handled = true; };
-        AppDomain.CurrentDomain.UnhandledException += (_, a) => { Log(a.ExceptionObject as Exception); try { SystemTweaks.RestoreTaskbar(); } catch { } };
+        AppDomain.CurrentDomain.UnhandledException += (_, a) => { Log(a.ExceptionObject as Exception); try { SystemTweaks.RestoreTaskbar(); SystemTweaks.ShowDesktopIcons(true); } catch { } };
         SessionEnding += (_, _) => Cleanup();
 
+        Wallpaper.Init();
         Theme.Init();
         if (Cfg.Pinned == null) { Cfg.Pinned = AppCatalog.DefaultPinned(); Cfg.Save(); }
         AppCatalog.LoadAsync();
@@ -50,13 +52,16 @@ public partial class App : Application
         Dock = new DockWindow();
         Dock.ShowDock();
         Pad = new LaunchpadWindow();
+        Desk = new DesktopWindow();
         Tracker.Start();
+        Desk.Apply();
+        Tracker.Refreshed += Desk.CheckZOrder;
 
         // 任务栏收起有个过程，稍后再确认一次工作区占位。
         var settle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
-        settle.Tick += (_, _) => { settle.Stop(); Bar.Reposition(); Dock.Reconfigure(); };
+        settle.Tick += (_, _) => { settle.Stop(); Bar.Reposition(); Dock.Reconfigure(); Desk.Reposition(); };
         settle.Start();
-        SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() => { Bar.Reposition(); Dock.Reconfigure(); });
+        SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() => { Bar.Reposition(); Dock.Reconfigure(); Desk.Reposition(); });
 
         if (SystemTweaks.AutoStart) SystemTweaks.AutoStart = true;   // exe 换了位置时，让自启动项跟过来
         Updater.StartAutoCheck();
@@ -72,6 +77,7 @@ public partial class App : Application
         if (Cfg.HideTaskbar && Cfg.TaskbarOrigState == null) SystemTweaks.HideTaskbar();
         else if (!Cfg.HideTaskbar && Cfg.TaskbarOrigState != null) SystemTweaks.RestoreTaskbar();
         Dock.Reconfigure();
+        Desk.Apply();
     }
 
     public static void ShowSettings()
@@ -89,7 +95,7 @@ public partial class App : Application
     }
 
     public static void ShowAbout() =>
-        Info($"MacDesk {Updater.Current}\n\n把 Windows 11 桌面变成 macOS 风格：\n顶部菜单栏、底部程序坞、启动台。\n\n退出 MacDesk 后，Windows 任务栏会自动恢复。", "关于 MacDesk");
+        Info($"MacDesk {Updater.Current}\n\n把 Windows 11 桌面变成 macOS 风格：\n顶部菜单栏、底部程序坞、启动台、桌面图标分类。\n\n退出 MacDesk 后，任务栏和桌面图标会自动恢复。", "关于 MacDesk");
 
     // 本程序平时不在前台，普通消息框可能被别的窗口压住，所以用 DefaultDesktopOnly 让它出现在最前面。
     public static void Info(string text, string title) =>
@@ -139,6 +145,7 @@ public partial class App : Application
         cleaned = true;
         try { Tracker?.Stop(); } catch { }
         try { Dock?.Unregister(); Bar?.Unregister(); } catch { }
+        try { SystemTweaks.ShowDesktopIcons(true); } catch { }
         try { if (Cfg.TaskbarOrigState != null) SystemTweaks.RestoreTaskbar(); } catch { }
     }
 

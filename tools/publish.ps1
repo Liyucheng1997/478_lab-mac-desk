@@ -1,4 +1,4 @@
-# 打包发行文件到 dist\release：
+﻿# 打包发行文件到 dist\release：
 #   MacDesk-<版本>-win-x64.exe       独立版，自带 .NET 运行时
 #   MacDesk-<版本>-win-x64-lite.exe  精简版，需要已安装 .NET 桌面运行时
 $ErrorActionPreference = 'Stop'
@@ -33,3 +33,6 @@ foreach ($exe in "$out\MacDesk-$version-win-x64.exe", "$out\MacDesk-$version-win
     if ($p.ExitCode -ne 0) { throw "冒烟测试失败（退出码 $($p.ExitCode)）：$exe" }
 }
 Get-ChildItem $out -File | Select-Object Name, Length
+
+# 本机装了的话先更新成新版，再去上传 GitHub Release
+& (Join-Path $PSScriptRoot 'install-local.ps1') -Exe "$out\MacDesk-$version-win-x64.exe" -Version $version

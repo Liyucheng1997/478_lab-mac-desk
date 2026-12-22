@@ -76,6 +76,33 @@ internal static class SystemTweaks
         Native.ShowWindow(Tray, Native.SW_SHOWNA);
     }
 
+    // ---------- 桌面图标 ----------
+
+    /// <summary>桌面图标所在的顶层窗口（Progman，或某个 WorkerW）和图标列表本身。</summary>
+    public static (IntPtr host, IntPtr icons) FindDesktop()
+    {
+        IntPtr host = Native.FindWindowW("Progman", null), view = Native.FindWindowExW(host, IntPtr.Zero, "SHELLDLL_DefView", null);
+        for (IntPtr w = IntPtr.Zero; view == IntPtr.Zero && (w = Native.FindWindowExW(IntPtr.Zero, w, "WorkerW", null)) != IntPtr.Zero;)
+        {
+            view = Native.FindWindowExW(w, IntPtr.Zero, "SHELLDLL_DefView", null);
+            if (view != IntPtr.Zero) host = w;
+        }
+        return (host, view == IntPtr.Zero ? IntPtr.Zero : Native.FindWindowExW(view, IntPtr.Zero, "SysListView32", null));
+    }
+
+    /// <summary>只是把系统的图标列表藏起来，图标位置和「显示桌面图标」设置都不动，随时能还原。</summary>
+    public static void ShowDesktopIcons(bool show)
+    {
+        IntPtr icons = FindDesktop().icons;
+        if (icons == IntPtr.Zero) return;
+        if (show)
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+            if ((k?.GetValue("HideIcons") as int? ?? 0) == 1) return;   // 用户自己在 Windows 里关掉了桌面图标
+        }
+        if (Native.IsWindowVisible(icons) != show) Native.ShowWindow(icons, show ? Native.SW_SHOWNA : Native.SW_HIDE);
+    }
+
     // ---------- 壁纸 ----------
 
     public static void ApplyWallpaper(bool on)
@@ -105,10 +132,7 @@ internal static class SystemTweaks
             }
         }
         catch (Exception ex) { App.Log(ex); }
-        // 系统转存新壁纸需要一点时间，稍后让程序坞重做毛玻璃
-        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
-        t.Tick += (_, _) => { t.Stop(); App.Dock?.ReloadGlass(); };
-        t.Start();
+        Wallpaper.ReloadSoon();
     }
 
     /// <summary>程序生成的一张抽象渐变壁纸（深蓝到暖橙的流动色带）。</summary>

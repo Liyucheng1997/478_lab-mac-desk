@@ -68,7 +68,7 @@ internal static class Updater
             }
 
             // 正在运行的是独立版还是精简版，就下载对应的那个文件
-            bool lite = new FileInfo(Environment.ProcessPath!).Length < 5_000_000;
+            bool lite = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory().Contains(@"\shared\Microsoft.NETCore.App\", StringComparison.OrdinalIgnoreCase);
             string? url = null; long size = 0;
             foreach (var a in root.GetProperty("assets").EnumerateArray())
             {

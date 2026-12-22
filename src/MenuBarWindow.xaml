@@ -1,11 +1,13 @@
 <Window x:Class="MacDesk.MenuBarWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="MacDesk 菜单栏" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Title="MacDesk 菜单栏" WindowStyle="None"
         ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize" ShowActivated="False"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="13" UseLayoutRounding="True">
-    <Grid Background="#01000000">
-        <StackPanel x:Name="LeftPanel" Orientation="Horizontal" Margin="6,0,0,0"/>
-        <StackPanel x:Name="RightPanel" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,6,0"/>
+    <!-- 菜单栏后面永远是壁纸，直接画一条模糊过的壁纸，不需要透明窗口 -->
+    <Grid x:Name="Back">
+        <Border Background="{DynamicResource BarTint}"/>
+        <StackPanel x:Name="LeftPanel" Orientation="Horizontal" Margin="8,0,0,0"/>
+        <StackPanel x:Name="RightPanel" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,8,0"/>
     </Grid>
 </Window>

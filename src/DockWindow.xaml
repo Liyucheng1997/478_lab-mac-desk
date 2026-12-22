@@ -1,21 +1,8 @@
 <Window x:Class="MacDesk.DockWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="MacDesk 程序坞" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize" ShowActivated="False"
-        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="13">
-    <Canvas x:Name="Root">
-        <!-- 几乎全透明的命中区：分层窗口里 alpha 为 0 的像素收不到鼠标 -->
-        <Rectangle x:Name="Hit" Fill="#01000000"/>
-        <Border x:Name="BarShape" IsHitTestVisible="False">
-            <Border.Effect>
-                <DropShadowEffect BlurRadius="18" ShadowDepth="3" Direction="270" Opacity="0.22"/>
-            </Border.Effect>
-            <Border x:Name="BarTint" Background="{DynamicResource DockTint}" BorderThickness="1" BorderBrush="{DynamicResource DockBorder}"/>
-        </Border>
-        <Border x:Name="NameLabel" CornerRadius="6" Padding="10,4,10,5" Background="{DynamicResource LabelBg}"
-                BorderBrush="{DynamicResource MenuBorder}" BorderThickness="1" Visibility="Collapsed" IsHitTestVisible="False">
-            <TextBlock x:Name="NameText" Foreground="{DynamicResource MenuFg}"/>
-        </Border>
-    </Canvas>
+        Title="MacDesk 程序坞" WindowStyle="None" Background="Transparent"
+        ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize" ShowActivated="False">
+    <!-- 这个窗口只接收鼠标，画面全部在 Glass 的合成场景里 -->
+    <Canvas x:Name="Root" Background="Transparent"/>
 </Window>

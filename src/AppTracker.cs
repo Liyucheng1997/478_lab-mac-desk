@@ -13,6 +13,8 @@ public class AppTracker
     /// <summary>最近一个不属于本程序的前台窗口；桌面在前台时为 null。</summary>
     public Win? ForegroundWin { get; private set; }
     public event Action? Changed;
+    /// <summary>每次检查完都触发（切换前台窗口时立即，其余约 0.8 秒一次）。</summary>
+    public event Action? Refreshed;
 
     readonly Dictionary<IntPtr, (string key, string exe, string? aumid)> cache = new();
     readonly Dictionary<string, string> nameCache = new();
@@ -91,6 +93,7 @@ public class AppTracker
 
         string sig = string.Join(",", list.Select(w => w.Hwnd + ":" + w.Key)) + "#" + ForegroundWin?.Hwnd + "#" + ForegroundWin?.Title;
         if (sig != signature) { signature = sig; Changed?.Invoke(); }
+        Refreshed?.Invoke();
     }
 
     public string NameFor(Win w) => NameFor(w.Key, w.Exe);

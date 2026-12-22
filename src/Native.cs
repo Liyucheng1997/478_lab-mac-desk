@@ -17,12 +17,6 @@ internal static class Native
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    public struct ACCENT_POLICY { public int AccentState, AccentFlags; public uint GradientColor; public int AnimationId; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct WINCOMPATTRDATA { public int Attribute; public IntPtr Data; public int SizeOfData; }
-
-    [StructLayout(LayoutKind.Sequential)]
     public struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
 
     [StructLayout(LayoutKind.Explicit, Size = 40)]
@@ -84,7 +78,6 @@ internal static class Native
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessageW(string name);
-    [DllImport("user32.dll")] public static extern int SetWindowCompositionAttribute(IntPtr h, ref WINCOMPATTRDATA data);
     [DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr h, IntPtr rgn, bool redraw);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
@@ -97,6 +90,8 @@ internal static class Native
     [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
 
     [DllImport("gdi32.dll")] public static extern IntPtr CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);
+    [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+    [DllImport("gdi32.dll")] public static extern int CombineRgn(IntPtr dst, IntPtr a, IntPtr b, int mode);
     [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
     [DllImport("gdi32.dll")] public static extern int GetObjectW(IntPtr obj, int size, out BITMAP bmp);
     [DllImport("gdi32.dll")] public static extern int GetDIBits(IntPtr dc, IntPtr hbm, uint start, uint lines, byte[] bits, ref BITMAPINFOHEADER bmi, uint usage);
@@ -121,24 +116,13 @@ internal static class Native
     public static long ExStyle(IntPtr h) => GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
     public static void AddExStyle(IntPtr h, long add) => SetWindowLongPtr(h, GWL_EXSTYLE, new IntPtr(ExStyle(h) | add));
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SetPropW(IntPtr h, string name, IntPtr value);
+    /// <summary>铺满屏幕的窗口会被系统当成「全屏应用」，导致菜单栏和程序坞让开；打上这个标记就不会。</summary>
+    public static void NotFullscreenApp(IntPtr h) => SetPropW(h, "NonRudeHWND", new IntPtr(1));
+
     public static double Scale => GetDpiForSystem() / 96.0;
     public static int ScreenW => GetSystemMetrics(0);
     public static int ScreenH => GetSystemMetrics(1);
-
-    /// <summary>给窗口加上亚克力毛玻璃背景。tint 为 AABBGGRR。</summary>
-    public static void EnableBlur(IntPtr hwnd, uint tint)
-    {
-        var accent = new ACCENT_POLICY { AccentState = 4, AccentFlags = 2, GradientColor = tint };
-        int size = Marshal.SizeOf<ACCENT_POLICY>();
-        IntPtr p = Marshal.AllocHGlobal(size);
-        try
-        {
-            Marshal.StructureToPtr(accent, p, false);
-            var data = new WINCOMPATTRDATA { Attribute = 19, Data = p, SizeOfData = size };
-            SetWindowCompositionAttribute(hwnd, ref data);
-        }
-        finally { Marshal.FreeHGlobal(p); }
-    }
 
     public const ushort VK_LWIN = 0x5B, VK_CONTROL = 0x11, VK_TAB = 0x09, VK_F11 = 0x7A, VK_LEFT = 0x25, VK_RIGHT = 0x27;
 

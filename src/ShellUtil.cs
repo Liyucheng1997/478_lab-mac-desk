@@ -18,7 +18,7 @@ internal static class ShellUtil
     static extern int SHCreateItemFromParsingName(string path, IntPtr pbc, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory? item);
 
     static readonly ConcurrentDictionary<string, BitmapSource?> iconCache = new();
-    static readonly Dictionary<string, string> lnkCache = new();
+    static readonly ConcurrentDictionary<string, Link> lnkCache = new();
 
     /// <summary>取任意 shell 路径（exe、文件夹、shell:AppsFolder\…）的高清图标。</summary>
     public static BitmapSource? GetIcon(string path, int size = 256, bool cache = true)
@@ -85,29 +85,64 @@ internal static class ShellUtil
         }
     }
 
-    /// <summary>解析 .lnk 的目标路径（只在界面线程调用）。</summary>
-    public static string ResolveLnk(string lnk)
+    public record Link(string Target, string Args, string IconFile, int IconIndex);
+
+    /// <summary>解析 .lnk：目标、参数、自定义图标（要求 STA 线程）。</summary>
+    public static Link ReadLink(string lnk)
     {
-        if (lnkCache.TryGetValue(lnk, out var t)) return t;
-        string target = "";
+        if (lnkCache.TryGetValue(lnk, out var hit)) return hit;
+        var link = new Link("", "", "", 0);
         try
         {
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
-            target = (string)shell.CreateShortcut(lnk).TargetPath ?? "";
+            dynamic sc = shell.CreateShortcut(lnk);
+            string icon = (string)sc.IconLocation ?? "";
+            int comma = icon.LastIndexOf(',');
+            int.TryParse(comma >= 0 ? icon[(comma + 1)..] : "0", out int index);
+            link = new Link((string)sc.TargetPath ?? "", (string)sc.Arguments ?? "",
+                Environment.ExpandEnvironmentVariables(comma >= 0 ? icon[..comma] : icon).Trim('"'), index);
         }
         catch { }
-        return lnkCache[lnk] = target;
+        return lnkCache[lnk] = link;
     }
 
-    /// <summary>应用条目该用哪个路径取图标（快捷方式用目标 exe，避免带小箭头）。</summary>
-    public static string IconPath(AppEntry e)
+    public static void ForgetLink(string lnk) => lnkCache.TryRemove(lnk, out _);
+
+    public static string ResolveLnk(string lnk) => ReadLink(lnk).Target;
+
+    /// <summary>
+    /// 取条目的图标。快捷方式优先用它自己指定的图标，其次用目标 exe 的，
+    /// 不直接取快捷方式本身的图标，避免带上小箭头。
+    /// </summary>
+    public static BitmapSource? GetEntryIcon(string path)
     {
-        if (e.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+        if (!path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return GetIcon(path, 256, false);
+        var link = ReadLink(path);
+        if (link.IconFile.Length > 0 && File.Exists(link.IconFile) && !link.IconFile.Equals(link.Target, StringComparison.OrdinalIgnoreCase))
         {
-            var t = ResolveLnk(e.Path);
-            if (t.Length > 0 && File.Exists(t)) return t;
+            var custom = Extract(link.IconFile, link.IconIndex);
+            if (custom != null) return custom;
         }
-        return e.Path;
+        if (link.IconIndex != 0 && File.Exists(link.Target) && Extract(link.Target, link.IconIndex) is { } own) return own;
+        if (link.Target.Length > 0 && (File.Exists(link.Target) || Directory.Exists(link.Target)) && GetIcon(link.Target, 256, false) is { } bmp) return bmp;
+        return GetIcon(path, 256, false);
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern uint PrivateExtractIconsW(string file, int index, int cx, int cy, IntPtr[] icons, uint[]? ids, uint count, uint flags);
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+
+    static BitmapSource? Extract(string file, int index)
+    {
+        var h = new IntPtr[1];
+        if (PrivateExtractIconsW(file, index, 256, 256, h, null, 1, 0) is 0 or uint.MaxValue || h[0] == IntPtr.Zero) return null;
+        try
+        {
+            var bmp = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(h[0], System.Windows.Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            bmp.Freeze();
+            return bmp;
+        }
+        finally { DestroyIcon(h[0]); }
     }
 
     public static (string exe, string? aumid) ProcessInfo(uint pid)
@@ -124,6 +159,27 @@ internal static class ShellUtil
         }
         finally { Native.CloseHandle(h); }
         return (exe, aumid);
+    }
+
+    /// <summary>对文件执行一个右键菜单动作，例如 properties（属性）、runas（管理员）。</summary>
+    public static void Verb(string path, string verb)
+    {
+        try
+        {
+            if (verb == "properties")
+            {
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+                shell.NameSpace(Path.GetDirectoryName(path)).ParseName(Path.GetFileName(path)).InvokeVerb("properties");
+            }
+            else Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = verb });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 }) { }   // 用户取消了授权
+        catch (Exception ex) { App.Log(ex); }
+    }
+
+    public static void Reveal(string path)
+    {
+        try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); } catch (Exception ex) { App.Log(ex); }
     }
 
     public static void Launch(string path)

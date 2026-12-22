@@ -46,6 +46,7 @@ internal static class AppCatalog
 
             list = list.GroupBy(a => a.Key).Select(g => g.First())
                        .OrderBy(a => a.Name, StringComparer.Create(new System.Globalization.CultureInfo("zh-CN"), true)).ToList();
+            foreach (var a in list) a.Category = Category.Of(a.Name, a.Key);
             var map = new Dictionary<string, string>();
             foreach (var a in list) map[a.Key] = a.Name;
             names = map;

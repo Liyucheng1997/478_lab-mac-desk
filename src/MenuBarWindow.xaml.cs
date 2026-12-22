@@ -13,11 +13,12 @@ namespace MacDesk;
 /// <summary>屏幕顶部的 macOS 风格菜单栏。</summary>
 public partial class MenuBarWindow : Window
 {
-    public const double BarHeight = 28;
+    public const double BarHeight = 30;
 
     IntPtr hwnd;
     AppBarReg? reg;
     readonly List<Border> menuItems = new();
+    Border? hoverOpened;   // 最近一次是靠滑过打开（而不是点击）的标题
     TextBlock appText = null!, clockText = null!, batteryText = null!, wifiIcon = null!, peekIcon = null!;
     FrameworkElement batteryItem = null!;
     Border batteryFill = null!;
@@ -36,11 +37,11 @@ public partial class MenuBarWindow : Window
             hwnd = new WindowInteropHelper(this).Handle;
             Native.AddExStyle(hwnd, Native.WS_EX_TOOLWINDOW);
             HwndSource.FromHwnd(hwnd)!.AddHook(AppBarReg.Hook);
-            Native.EnableBlur(hwnd, Theme.BarTint);
             reg = new AppBarReg(hwnd, Native.ABE_TOP, (int)Math.Round(BarHeight * Native.Scale));
             reg.Register();
         };
-        Theme.Changed += () => { if (hwnd != IntPtr.Zero) Native.EnableBlur(hwnd, Theme.BarTint); };
+        Theme.Changed += RefreshGlass;   // 壁纸变化也会触发
+        RefreshGlass();
         Deactivated += (_, _) => MacMenu.Close();
         MacMenu.StateChanged += OnMenuState;
         App.Tracker.Changed += UpdateAppName;
@@ -54,6 +55,7 @@ public partial class MenuBarWindow : Window
     public void Reposition(bool reregister = false)
     {
         Left = 0; Top = 0; Width = Native.ScreenW / Native.Scale; Height = BarHeight;
+        RefreshGlass();
         if (reg == null) return;
         reg.Thickness = (int)Math.Round(BarHeight * Native.Scale);
         if (reregister) reg.Reregister(); else reg.SetPos();
@@ -61,12 +63,16 @@ public partial class MenuBarWindow : Window
 
     public void Unregister() => reg?.Remove();
 
+    void RefreshGlass() => Back.Background = Wallpaper.Slice(0, 0, Width, Height);
+
+    public void BringToTop() => Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+
     // ---------- 构建 ----------
 
     void Build()
     {
         AddMenu(Glyph("⌘", 19, "Segoe UI Symbol"), SystemMenu);
-        appText = new TextBlock { Text = "访达", FontWeight = FontWeights.Bold };
+        appText = new TextBlock { Text = "访达", FontWeight = FontWeights.SemiBold };
         AddMenu(appText, AppMenu);
         AddMenu(Label("文件"), FileMenu);
         AddMenu(Label("编辑"), EditMenu);
@@ -81,11 +87,11 @@ public partial class MenuBarWindow : Window
         batteryText.FontSize = 12;
         batteryText.Margin = new Thickness(0, 0, 5, 0);
         batteryFill = new Border { CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(1.5) };
-        batteryFill.SetResourceReference(Border.BackgroundProperty, "Fg");
+        batteryFill.SetResourceReference(Border.BackgroundProperty, "BarFg");
         var shell = new Border { Width = 23, Height = 11.5, CornerRadius = new CornerRadius(3.2), BorderThickness = new Thickness(1), Child = batteryFill, Opacity = 0.9 };
-        shell.SetResourceReference(Border.BorderBrushProperty, "MenuDim");
+        shell.SetResourceReference(Border.BorderBrushProperty, "BarDim");
         var nub = new Border { Width = 1.5, Height = 4, CornerRadius = new CornerRadius(0, 1, 1, 0), Margin = new Thickness(1, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        nub.SetResourceReference(Border.BackgroundProperty, "MenuDim");
+        nub.SetResourceReference(Border.BackgroundProperty, "BarDim");
         var battery = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         battery.Children.Add(batteryText); battery.Children.Add(shell); battery.Children.Add(nub);
         batteryItem = AddStatus(battery, () => Open("ms-settings:batterysaver"), "电池");
@@ -101,7 +107,7 @@ public partial class MenuBarWindow : Window
     static TextBlock Label(string text)
     {
         var t = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center };
-        t.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+        t.SetResourceReference(TextBlock.ForegroundProperty, "BarFg");
         return t;
     }
 
@@ -115,11 +121,11 @@ public partial class MenuBarWindow : Window
 
     Border Wrap(FrameworkElement content, double pad)
     {
-        if (content is TextBlock tb) { tb.VerticalAlignment = VerticalAlignment.Center; tb.SetResourceReference(TextBlock.ForegroundProperty, "Fg"); }
+        if (content is TextBlock tb) { tb.VerticalAlignment = VerticalAlignment.Center; tb.SetResourceReference(TextBlock.ForegroundProperty, "BarFg"); }
         return new Border
         {
-            Child = content, Padding = new Thickness(pad, 0, pad, 0), Margin = new Thickness(0, 2, 0, 2),
-            CornerRadius = new CornerRadius(5), Background = Brushes.Transparent,
+            Child = content, Padding = new Thickness(pad, 0, pad, 0), Margin = new Thickness(0, 3, 0, 3),
+            CornerRadius = new CornerRadius(6), Background = Brushes.Transparent,
         };
     }
 
@@ -130,13 +136,16 @@ public partial class MenuBarWindow : Window
         item.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
+            // 鼠标滑过来时菜单已经自动切换好了，这时再点一下表示「就要这个」，不能把它关掉
+            if (MacMenu.Anchor == item && hoverOpened == item) { hoverOpened = null; return; }
+            hoverOpened = null;
             if (MacMenu.Anchor == item) { MacMenu.Close(); RefocusTarget(); }
             else { Activate(); MacMenu.Show(item, build()); }
         };
         // 菜单已打开时，鼠标滑到别的标题上直接切换，和 macOS 一样。
         item.MouseEnter += (_, _) =>
         {
-            if (MacMenu.IsOpen && MacMenu.Anchor is Border b && menuItems.Contains(b) && b != item) MacMenu.Show(item, build());
+            if (MacMenu.IsOpen && MacMenu.Anchor is Border b && menuItems.Contains(b) && b != item) { hoverOpened = item; MacMenu.Show(item, build()); }
         };
         menuItems.Add(item);
         LeftPanel.Children.Add(item);
@@ -146,7 +155,7 @@ public partial class MenuBarWindow : Window
     {
         var item = Wrap(content, 7);
         item.ToolTip = tip;
-        item.MouseEnter += (_, _) => item.SetResourceReference(Border.BackgroundProperty, "ItemHover");
+        item.MouseEnter += (_, _) => item.SetResourceReference(Border.BackgroundProperty, "BarHover");
         item.MouseLeave += (_, _) => item.Background = Brushes.Transparent;
         item.MouseLeftButtonDown += (_, e) => { e.Handled = true; MacMenu.Close(); click(); };
         RightPanel.Children.Add(item);
@@ -157,7 +166,7 @@ public partial class MenuBarWindow : Window
     {
         foreach (var m in menuItems)
         {
-            if (MacMenu.Anchor == m) m.SetResourceReference(Border.BackgroundProperty, "ItemHover");
+            if (MacMenu.Anchor == m) m.SetResourceReference(Border.BackgroundProperty, "BarHover");
             else m.Background = Brushes.Transparent;
         }
     }
@@ -181,7 +190,7 @@ public partial class MenuBarWindow : Window
 
     void UpdateStatus()
     {
-        clockText.Text = DateTime.Now.ToString("M月d日 ddd HH:mm", Zh);
+        clockText.Text = DateTime.Now.ToString("M月d日 ddd  HH:mm", Zh);
         peekIcon.Text = SystemTweaks.Peeking ? "" : "";
         ((FrameworkElement)peekIcon.Parent).Visibility = App.Cfg.TaskbarOrigState != null ? Visibility.Visible : Visibility.Collapsed;
 
@@ -196,7 +205,7 @@ public partial class MenuBarWindow : Window
             batteryFill.Width = Math.Max(2, 18 * p.BatteryLifePercent / 100.0);
             if (p.ACLineStatus == 1) batteryFill.Background = new SolidColorBrush(Color.FromRgb(0x30, 0xD1, 0x58));
             else if (p.BatteryLifePercent <= 20) batteryFill.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0x45, 0x3A));
-            else batteryFill.SetResourceReference(Border.BackgroundProperty, "Fg");
+            else batteryFill.SetResourceReference(Border.BackgroundProperty, "BarFg");
         }
         else ((FrameworkElement)batteryItem).Visibility = Visibility.Collapsed;
     }
@@ -295,6 +304,8 @@ public partial class MenuBarWindow : Window
         new("调度中心", () => Native.SendKeys(Native.VK_LWIN, Native.VK_TAB), "Win+Tab"),
         new("启动台", () => App.Pad.Toggle()),
         new("显示桌面", () => Native.SendKeys(Native.VK_LWIN, 0x44), "Win+D"),
+        MenuEntry.Sep,
+        new((App.Cfg.DesktopBoxes ? "✓ " : "    ") + "桌面图标分类收纳", () => { App.Cfg.DesktopBoxes = !App.Cfg.DesktopBoxes; App.ApplySettings(); }),
         MenuEntry.Sep,
         new("进入 / 退出全屏幕", () => KeysToTarget(Native.VK_F11), "F11", Target != null),
     ];
