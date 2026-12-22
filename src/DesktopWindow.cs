@@ -784,6 +784,7 @@ public class DesktopWindow : Window
         MenuEntry.Sep,
         new("重新自动分类…", ResetBoxes),
         new("桌面设置…", App.ShowSettings),
+        new("退出 MacDesk", App.Quit),
     ]);
 
     static DesktopBox NewBox()

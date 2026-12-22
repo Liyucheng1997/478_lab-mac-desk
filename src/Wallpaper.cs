@@ -135,7 +135,6 @@ internal static class Wallpaper
     [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
     [DllImport("gdi32.dll")] static extern int SetStretchBltMode(IntPtr dc, int mode);
     [DllImport("gdi32.dll")] static extern bool StretchBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, uint rop);
-    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Native.RECT r);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Native.EnumWindowsProc proc, IntPtr l);
 
     /// <summary>动态壁纸软件会把自己的窗口塞进系统桌面窗口里：找其中盖住主屏、又不属于资源管理器的那个。</summary>
@@ -146,7 +145,7 @@ internal static class Wallpaper
         bool Look(IntPtr h, IntPtr _)
         {
             Native.GetWindowThreadProcessId(h, out uint pid);
-            if (pid == shell || !Native.IsWindowVisible(h) || !GetWindowRect(h, out var r)) return true;
+            if (pid == shell || !Native.IsWindowVisible(h) || !Native.GetWindowRect(h, out var r)) return true;
             if (r.Left > 0 || r.Top > 0 || r.Right < Native.ScreenW || r.Bottom < Native.ScreenH) return true;
             found = h;
             return false;
@@ -160,7 +159,7 @@ internal static class Wallpaper
     static BitmapSource? CaptureLive(int w, int h)
     {
         IntPtr hwnd = LiveWindow();
-        if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var r)) return null;
+        if (hwnd == IntPtr.Zero || !Native.GetWindowRect(hwnd, out var r)) return null;
         int fw = r.Right - r.Left, fh = r.Bottom - r.Top;
         IntPtr screen = Native.GetDC(IntPtr.Zero), full = CreateCompatibleDC(screen), small = CreateCompatibleDC(screen);
         IntPtr fullBmp = CreateCompatibleBitmap(screen, fw, fh), smallBmp = CreateCompatibleBitmap(screen, w, h);

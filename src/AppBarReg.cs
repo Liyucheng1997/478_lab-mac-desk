@@ -53,7 +53,7 @@ internal class AppBarReg
     /// <summary>挂在两个 AppBar 窗口上的消息钩子。</summary>
     public static IntPtr Hook(IntPtr h, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if ((uint)msg == CallbackMsg && wParam.ToInt32() == Native.ABN_FULLSCREENAPP) App.OnFullscreen(lParam != IntPtr.Zero);
+        if ((uint)msg == CallbackMsg && wParam.ToInt32() == Native.ABN_FULLSCREENAPP) App.CheckFullscreen();
         else if ((uint)msg == TaskbarCreatedMsg) App.OnExplorerRestarted();
         return IntPtr.Zero;
     }

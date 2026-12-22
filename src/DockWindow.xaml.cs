@@ -652,12 +652,19 @@ public partial class DockWindow : Window
     void ShowContextMenu(Item? it)
     {
         var menu = new List<MenuEntry>();
-        if (it == null) menu.Add(new("程序坞设置…", App.ShowSettings));
+        if (it == null)
+        {
+            menu.Add(new("程序坞设置…", App.ShowSettings));
+            menu.Add(MenuEntry.Sep);
+            menu.Add(new("退出 MacDesk", App.Quit));
+        }
         else if (it.Kind == "launchpad")
         {
             menu.Add(new("打开启动台", () => App.Pad.Toggle()));
             menu.Add(MenuEntry.Sep);
             menu.Add(new("从程序坞中移除", () => Unpin(it)));
+            menu.Add(MenuEntry.Sep);
+            menu.Add(new("退出 MacDesk", App.Quit));
         }
         else if (it.Kind == "trash")
         {

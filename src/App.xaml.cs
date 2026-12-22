@@ -56,6 +56,7 @@ public partial class App : Application
         Tracker.Start();
         Desk.Apply();
         Tracker.Refreshed += Desk.CheckZOrder;
+        Tracker.Refreshed += CheckFullscreen;
 
         // 任务栏收起有个过程，稍后再确认一次工作区占位。
         var settle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
@@ -115,12 +116,35 @@ public partial class App : Application
         Current.Shutdown();
     }
 
-    /// <summary>有全屏应用（视频、游戏）时让出屏幕。</summary>
-    public static void OnFullscreen(bool on)
+    static bool yielding;
+
+    /// <summary>
+    /// 有全屏应用（视频、游戏）时让出屏幕。
+    /// 系统的「全屏应用」通知不可靠：显卡浮层、录屏工具那种铺满屏幕的透明窗口也会触发，
+    /// 菜单栏会突然消失、打开的菜单跟着关掉。所以收到通知只当作「该检查一下了」，由这里自己判断。
+    /// </summary>
+    public static void CheckFullscreen()
     {
-        if (on && Pad.IsVisible) return;   // 启动台自己就是全屏的
+        if (Bar == null || Dock == null) return;
+        bool on = IsFullscreenApp(Native.GetForegroundWindow());
+        if (on == yielding) return;
+        yielding = on;
         Bar.Visibility = on ? Visibility.Hidden : Visibility.Visible;
         Dock.SetSuppressed(on);
+    }
+
+    static readonly HashSet<string> shellHosts = new(StringComparer.OrdinalIgnoreCase)
+        { "explorer", "SearchHost", "StartMenuExperienceHost", "ShellExperienceHost", "ShellHost", "ScreenClippingHost", "SnippingTool", "LockApp", "TextInputHost" };
+
+    static bool IsFullscreenApp(IntPtr h)
+    {
+        if (h == IntPtr.Zero || !Native.IsWindowVisible(h) || Native.IsIconic(h)) return false;
+        Native.GetWindowThreadProcessId(h, out uint pid);
+        if (pid == (uint)Environment.ProcessId) return false;
+        if ((Native.ExStyle(h) & (Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE | Native.WS_EX_TRANSPARENT)) != 0) return false;   // 浮层
+        if (!Native.GetWindowRect(h, out var r) || r.Left > 0 || r.Top > 0 || r.Right < Native.ScreenW || r.Bottom < Native.ScreenH) return false;
+        // 开始菜单、搜索、截图、任务视图都是铺满屏幕的系统窗口，不算
+        return !shellHosts.Contains(System.IO.Path.GetFileNameWithoutExtension(ShellUtil.ProcessInfo(pid).exe));
     }
 
     static DateTime lastExplorerRestart;
