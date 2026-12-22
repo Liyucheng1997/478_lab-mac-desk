@@ -42,7 +42,7 @@ public partial class MenuBarWindow : Window
         };
         Theme.Changed += RefreshGlass;   // 壁纸变化也会触发
         RefreshGlass();
-        Deactivated += (_, _) => MacMenu.Close();
+        Deactivated += (_, _) => MacMenu.OwnerDeactivated();
         MacMenu.StateChanged += OnMenuState;
         App.Tracker.Changed += UpdateAppName;
 

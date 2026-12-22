@@ -75,7 +75,7 @@ public partial class DockWindow : Window
         };
         Theme.Changed += () => { BuildSkin(); Wake(); };   // 壁纸变化也会触发
         Microsoft.Win32.SystemEvents.PowerModeChanged += (_, _) => Dispatcher.BeginInvoke(() => { BuildSkin(); Wake(); });   // 节电模式会关掉系统模糊
-        Deactivated += (_, _) => MacMenu.Close();
+        Deactivated += (_, _) => MacMenu.OwnerDeactivated();
         MacMenu.StateChanged += Wake;
         App.Tracker.Changed += Sync;
 

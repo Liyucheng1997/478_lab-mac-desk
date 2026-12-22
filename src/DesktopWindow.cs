@@ -90,7 +90,7 @@ public class DesktopWindow : Window
             Native.NotFullscreenApp(hwnd);
             Glass.MakeTransparent(this);
         };
-        Deactivated += (_, _) => { MacMenu.Close(); commitRename?.Invoke(); };
+        Deactivated += (_, _) => { MacMenu.OwnerDeactivated(); commitRename?.Invoke(); };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !(e.OriginalSource is TextBox)) { MacMenu.Close(); Collapse(); } };
         regionTimer.Tick += (_, _) => { regionTimer.Stop(); ApplyRegion(); };
         DesktopItems.Changed += () => { if (IsVisible) Rescan(true); };

@@ -30,6 +30,12 @@ internal static class MacMenu
         StateChanged?.Invoke();
     }
 
+    /// <summary>开菜单的窗口失去焦点时调用：用户点了别处，关掉菜单。焦点只是到了菜单自己身上则不算。</summary>
+    public static void OwnerDeactivated()
+    {
+        if (window != null && Native.GetForegroundWindow() != new WindowInteropHelper(window).Handle) Close();
+    }
+
     public static void Close()
     {
         if (window == null) return;
@@ -85,7 +91,7 @@ internal static class MacMenu
                 IntPtr h = new WindowInteropHelper(this).Handle;
                 Native.AddExStyle(h, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
                 Glass.MakeTransparent(this);
-                HwndSource.FromHwnd(h)!.AddHook(PassShadow);
+                HwndSource.FromHwnd(h)!.AddHook(MouseHook);
                 if (!Glass.Available || (glass = Glass.TryAttach(h)) == null) return;   // 没有实时模糊就用不透明底色
                 face.SetResourceReference(Border.BackgroundProperty, "MenuBg");
                 double s = Native.Scale;
@@ -102,8 +108,15 @@ internal static class MacMenu
         /// 四周的阴影区不接收鼠标，直接交给下面的窗口。否则打开「文件」菜单后，
         /// 旁边的「编辑」「显示」会被这圈看不见的区域盖住，滑过去、点上去都没反应。
         /// </summary>
-        IntPtr PassShadow(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
+        IntPtr MouseHook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
         {
+            if (msg == 0x21 /* WM_MOUSEACTIVATE */)
+            {
+                // 本程序已经在前台时，光有 WS_EX_NOACTIVATE 挡不住：在菜单上一按下鼠标，菜单窗口就会被激活，
+                // 菜单栏随之「失去焦点」把菜单关掉，等松手时菜单已经没了，点什么都没反应。
+                handled = true;
+                return new IntPtr(3);   // MA_NOACTIVATE
+            }
             if (msg != 0x84 /* WM_NCHITTEST */) return IntPtr.Zero;
             double s = Native.Scale, x = (short)(l.ToInt64() & 0xFFFF) / s - Left, y = (short)(l.ToInt64() >> 16 & 0xFFFF) / s - Top;
             if (x >= Pad && x < Width - Pad && y >= Pad && y < Height - Pad) return IntPtr.Zero;
