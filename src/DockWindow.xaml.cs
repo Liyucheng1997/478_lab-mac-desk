@@ -19,20 +19,43 @@ namespace MacDesk;
 /// </summary>
 public partial class DockWindow : Window
 {
-    class Item
+    class Item : IPreviewTarget
     {
         public string Kind = "app";            // app / launchpad / trash / sep
         public AppEntry App = new();
         public bool Pinned;
         public Glass.Sprite? Icon, Dot;
         public Glass.Surface? Big, Small;      // 放大时用的大图；静止时用的、和屏幕像素一一对应的小图
-        public List<IntPtr> Wins = new();
+        public List<IntPtr> Wins = new();      // 按叠放次序，最近用过的在前
+        public List<IntPtr> Windows { get; } = new();   // 同一批窗口，按出现的先后，轮换和预览都用这个顺序
+        public Point Foot { get; set; }
+        public string IconPath => App.Path;
         public double Scale = 1, X, W;
         public double Appear;                  // 0→1：新图标从无到有把位置撑开
         public bool Leaving;
         public double Shift;                   // 换位置后还没滑到位的距离
         public double Bounce = -1;             // 弹跳已进行的秒数；-1 表示没在跳
         public string Id => Kind + "|" + App.Key;
+
+        public void SetWindows(List<IntPtr> wins)
+        {
+            Wins = wins;
+            Windows.RemoveAll(h => !wins.Contains(h));
+            Windows.AddRange(wins.Where(h => !Windows.Contains(h)).ToList());
+        }
+
+        /// <summary>点图标会切换到的窗口：应用已在最前就轮到下一个，否则是最近用过的那个。只有一个窗口且已在最前时没有。</summary>
+        public IntPtr Next
+        {
+            get
+            {
+                var alive = Windows.Where(Native.IsWindow).ToList();
+                IntPtr fg = Native.GetForegroundWindow();
+                int index = alive.IndexOf(fg);
+                if (index < 0 || Native.IsIconic(fg)) return Wins.FirstOrDefault(Native.IsWindow);
+                return alive.Count > 1 ? alive[(index + 1) % alive.Count] : IntPtr.Zero;
+            }
+        }
     }
 
     const double BottomMargin = 6;
@@ -41,6 +64,8 @@ public partial class DockWindow : Window
     readonly List<string> runOrder = new();     // 未固定的运行中应用，按首次出现的顺序
     readonly Stopwatch clock = Stopwatch.StartNew();
     readonly FrameClock frames;
+    readonly DockPreview preview = new();
+    Item? muted;                                // 刚点过的图标：鼠标移开之前不再弹预览
     Glass? glass;
     Glass.Sprite? shadow, face, label;
     Glass.Surface? shadowTex, faceTex, dotTex, sepTex, labelTex;
@@ -207,7 +232,7 @@ public partial class DockWindow : Window
         int zone = (int)((BarH + BottomMargin + 30) * Native.Scale);
         bool onScreen = p.X >= 0 && p.X < Native.ScreenW && p.Y < Native.ScreenH + 2;
         if (autoHidden) { if (onScreen && p.Y >= Native.ScreenH - 2) { lastInside = DateTime.Now; autoHidden = false; Wake(); } }
-        else if ((onScreen && p.Y >= Native.ScreenH - zone) || MacMenu.IsOpen || App.Pad?.IsVisible == true || dragging != null) lastInside = DateTime.Now;
+        else if ((onScreen && p.Y >= Native.ScreenH - zone) || MacMenu.IsOpen || preview.IsOpen || App.Pad?.IsVisible == true || dragging != null) lastInside = DateTime.Now;
         else if ((DateTime.Now - lastInside).TotalSeconds > 0.5) { autoHidden = true; Wake(); }
     }
 
@@ -258,7 +283,7 @@ public partial class DockWindow : Window
         foreach (var it in items)
         {
             if (it.Kind != "app") continue;
-            it.Wins = groups.TryGetValue(it.App.Key, out var ws) ? ws.Select(w => w.Hwnd).ToList() : new();
+            it.SetWindows(groups.TryGetValue(it.App.Key, out var ws) ? ws.Select(w => w.Hwnd).ToList() : new());
         }
         if (changed) SetRegion(wideRegion, true);
         Wake();
@@ -413,7 +438,7 @@ public partial class DockWindow : Window
         if (hide && slide == 1)
         {
             inside = false; labelAmt = 0; hoverAmt = 0;
-            if (IsVisible) { MacMenu.Close(); Hide(); PlaceGlass(); }
+            if (IsVisible) { MacMenu.Close(); preview.Close(); Hide(); PlaceGlass(); }
             return true;
         }
 
@@ -448,6 +473,8 @@ public partial class DockWindow : Window
         foreach (var it in items)
         {
             double bw = BaseW(it) * it.Appear, d = Math.Abs(mouseX - cx - bw / 2);
+            // 预览面板对准图标没放大时的位置，鼠标在图标上移动时不会跟着晃
+            it.Foot = new Point(Left + cx + bw / 2, Top + baseline - S * maxScale - 10);
             cx += bw + gap * it.Appear;
             it.Scale = it.Kind != "sep" && d < range ? 1 + (maxScale - 1) * hoverAmt * (Math.Cos(Math.PI * d / range) + 1) / 2 : 1;
             it.W = bw * it.Scale;
@@ -512,8 +539,13 @@ public partial class DockWindow : Window
             shadow?.Place(bx - pad, by - pad, bw + pad * 2, bh + pad * 2);
         }
 
-        // 4. 名字气泡
-        var named = dragging ?? (MacMenu.IsOpen ? null : hover);
+        // 4. 窗口预览；打开后窗口标题已经写在上面，就不再显示名字气泡
+        if (hover != muted) muted = null;
+        bool canPreview = dragging == null && !MacMenu.IsOpen && hover is { Wins.Count: > 0 } && hover != muted;
+        preview.Point(canPreview ? hover : null, hover != null && !canPreview);
+
+        // 5. 名字气泡
+        var named = dragging ?? (MacMenu.IsOpen || preview.IsOpen && canPreview ? null : hover);
         if (named != null)
         {
             MakeLabel(dragOut ? "松开即可移除" : named.App.Name);
@@ -569,6 +601,7 @@ public partial class DockWindow : Window
         {
             if (!pressed.Pinned || (p - pressPt).Length < 8) return;
             dragging = pressed;
+            preview.Close();
             dragging.Icon?.ToFront();
             SetRegion(true, true);
         }
@@ -628,18 +661,13 @@ public partial class DockWindow : Window
             case "sep": return;
         }
         App.Pad.Dismiss();
-        var wins = it.Wins.Where(Native.IsWindow).ToList();
-        if (wins.Count == 0) { Launch(it); return; }
-
-        IntPtr fg = Native.GetForegroundWindow();
-        int index = wins.IndexOf(fg);
-        if (index >= 0 && !Native.IsIconic(fg))
-        {
-            // 已经在最前：多窗口就轮换，单窗口就最小化
-            if (wins.Count > 1) Native.ActivateWindow(wins[(index + 1) % wins.Count]);
-            else Native.ShowWindow(fg, Native.SW_MINIMIZE);
-        }
-        else Native.ActivateWindow(wins[0]);
+        preview.Close();
+        muted = it;
+        if (!it.Wins.Any(Native.IsWindow)) { Launch(it); return; }
+        // 已经在最前：多窗口就轮换，单窗口就最小化
+        IntPtr next = it.Next;
+        if (next != IntPtr.Zero) Native.ActivateWindow(next);
+        else Native.ShowWindow(it.Wins.First(Native.IsWindow), Native.SW_MINIMIZE);
     }
 
     void Launch(Item it)
@@ -651,6 +679,8 @@ public partial class DockWindow : Window
 
     void ShowContextMenu(Item? it)
     {
+        preview.Close();
+        muted = it;
         var menu = new List<MenuEntry>();
         if (it == null)
         {
@@ -674,7 +704,7 @@ public partial class DockWindow : Window
         else
         {
             bool running = it.Wins.Count > 0;
-            foreach (var h in it.Wins.Take(8))
+            foreach (var h in it.Windows.Take(8))
             {
                 string title = Native.WindowText(h);
                 menu.Add(new(title.Length > 40 ? title[..40] + "…" : title, () => Native.ActivateWindow(h)));

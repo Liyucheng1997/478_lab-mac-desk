@@ -3,7 +3,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 
 namespace MacDesk;
 
@@ -46,86 +45,18 @@ internal static class MacMenu
         StateChanged?.Invoke();
     }
 
-    class MenuWindow : Window
+    class MenuWindow : GlassPopup
     {
-        const double Pad = 30, Radius = 11;   // Pad 是四周留给阴影的空间
-
-        readonly Grid body = new() { Margin = new Thickness(Pad) };
-        readonly PlacementMode placement;
-        readonly FrameworkElement anchor;
-        readonly Point? at;                   // Top 方式时菜单底边中点的屏幕位置（DIP）
-        Glass? glass;
-
-        static readonly DependencyProperty FadeProperty = DependencyProperty.Register("Fade", typeof(double), typeof(MenuWindow),
-            new PropertyMetadata(1.0, (d, e) => { var m = (MenuWindow)d; m.body.Opacity = (double)e.NewValue; m.glass?.SetOpacity((double)e.NewValue); }));
-
-        public MenuWindow(IEnumerable<MenuEntry> entries, FrameworkElement anchor, PlacementMode placement, Point? at)
+        public MenuWindow(IEnumerable<MenuEntry> entries, FrameworkElement anchor, PlacementMode placement, Point? at) : base("MacDesk 菜单", 11)
         {
-            this.anchor = anchor; this.placement = placement; this.at = at;
-            Title = "MacDesk 菜单";
-            WindowStyle = WindowStyle.None;
-            ResizeMode = ResizeMode.NoResize;
-            ShowInTaskbar = false;
-            ShowActivated = false;
-            Topmost = true;
-            Background = Brushes.Transparent;
-            FontFamily = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI");
-            FontSize = 13;
-
             var panel = new StackPanel { Margin = new Thickness(5) };
             foreach (var e in entries) panel.Children.Add(e.Text == "-" ? Separator() : Item(e));
-            var face = new Border { CornerRadius = new CornerRadius(Radius), BorderThickness = new Thickness(1), MinWidth = 200, Child = panel };
-            face.SetResourceReference(Border.BackgroundProperty, "MenuSolid");
-            face.SetResourceReference(Border.BorderBrushProperty, "MenuBorder");
-            body.Children.Add(new SoftShadow(Radius, 22, 7, 0.34));
-            body.Children.Add(face);
-            Content = body;
-
-            body.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            Width = Math.Ceiling(body.DesiredSize.Width);
-            Height = Math.Ceiling(body.DesiredSize.Height);
-            Place();
-
-            SourceInitialized += (_, _) =>
-            {
-                IntPtr h = new WindowInteropHelper(this).Handle;
-                Native.AddExStyle(h, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
-                Glass.MakeTransparent(this);
-                HwndSource.FromHwnd(h)!.AddHook(MouseHook);
-                if (!Glass.Available || (glass = Glass.TryAttach(h)) == null) return;   // 没有实时模糊就用不透明底色
-                face.SetResourceReference(Border.BackgroundProperty, "MenuBg");
-                double s = Native.Scale;
-                glass.SetRect(Pad * s, Pad * s, (Width - Pad * 2) * s, (Height - Pad * 2) * s, Radius * s);
-            };
-            ContentRendered += (_, _) =>
-            {
-                double s = Native.Scale;
-                glass?.Place((int)Math.Round(Left * s), (int)Math.Round(Top * s), (int)Math.Round(Width * s), (int)Math.Round(Height * s), true);
-            };
+            SetBody(panel, 200);
+            Place(anchor, placement, at);
         }
 
-        /// <summary>
-        /// 四周的阴影区不接收鼠标，直接交给下面的窗口。否则打开「文件」菜单后，
-        /// 旁边的「编辑」「显示」会被这圈看不见的区域盖住，滑过去、点上去都没反应。
-        /// </summary>
-        IntPtr MouseHook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
-        {
-            if (msg == 0x21 /* WM_MOUSEACTIVATE */)
-            {
-                // 本程序已经在前台时，光有 WS_EX_NOACTIVATE 挡不住：在菜单上一按下鼠标，菜单窗口就会被激活，
-                // 菜单栏随之「失去焦点」把菜单关掉，等松手时菜单已经没了，点什么都没反应。
-                handled = true;
-                return new IntPtr(3);   // MA_NOACTIVATE
-            }
-            if (msg != 0x84 /* WM_NCHITTEST */) return IntPtr.Zero;
-            double s = Native.Scale, x = (short)(l.ToInt64() & 0xFFFF) / s - Left, y = (short)(l.ToInt64() >> 16 & 0xFFFF) / s - Top;
-            if (x >= Pad && x < Width - Pad && y >= Pad && y < Height - Pad) return IntPtr.Zero;
-            handled = true;
-            return new IntPtr(-1);   // HTTRANSPARENT
-        }
-
-        /// <summary>算出菜单位置，并保证整个留在屏幕里。</summary>
-        void Place()
+        /// <param name="at">Top 方式时菜单底边中点的屏幕位置（DIP）</param>
+        void Place(FrameworkElement anchor, PlacementMode placement, Point? at)
         {
             double s = Native.Scale, sw = Native.ScreenW / s, sh = Native.ScreenH / s, w = Width - Pad * 2, h = Height - Pad * 2, x, y;
             switch (placement)
@@ -146,20 +77,8 @@ internal static class MacMenu
                     x = c.X / s; y = c.Y / s + 3;
                     break;
             }
-            Left = Math.Clamp(x, 6, Math.Max(6, sw - w - 6)) - Pad;
-            Top = Math.Clamp(y, 4, Math.Max(4, sh - h - 6)) - Pad;
+            MoveTo(x, y);
         }
-
-        public void Dismiss(bool fade)
-        {
-            IsHitTestVisible = false;
-            if (!fade) { Finish(); return; }
-            var a = new DoubleAnimation(0, TimeSpan.FromMilliseconds(130));
-            a.Completed += (_, _) => Finish();
-            BeginAnimation(FadeProperty, a);
-        }
-
-        void Finish() { glass?.Dispose(); glass = null; Close(); }
 
         static UIElement Separator()
         {
