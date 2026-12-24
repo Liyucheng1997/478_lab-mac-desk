@@ -120,7 +120,7 @@ public class DesktopWindow : Window
             Show();
             SendToBottom();
             ApplyRegion();
-            PlayIntro();
+            if (!App.Booted) PlayIntro();   // 开机时画面已经由先导摆好了，再播一遍入场会闪
         }
         SystemTweaks.ShowDesktopIcons(false);
     }
@@ -161,6 +161,21 @@ public class DesktopWindow : Window
         SendToBottom();
         SystemTweaks.ShowDesktopIcons(false);
         Reposition();
+    }
+
+    /// <summary>所有大框的画面和它在屏幕上的位置（见 Snapshot）；正在操作时返回 null。</summary>
+    public (int x, int y, System.Windows.Media.Imaging.BitmapSource image)? Picture()
+    {
+        if (!IsVisible || dragging || overlay != null || commitRename != null || views.Count == 0) return null;
+        var all = Snapshot.Draw(root, Width, Height);
+        double s = Native.Scale * K;
+        const int m = 40;   // 留出投影
+        int x0 = Math.Max(0, (int)((views.Values.Min(v => v.X) - m) * s)), y0 = Math.Max(0, (int)((views.Values.Min(v => v.Y) - m) * s));
+        int x1 = Math.Min(all.PixelWidth, (int)((views.Values.Max(v => v.X + v.W) + m) * s)), y1 = Math.Min(all.PixelHeight, (int)((views.Values.Max(v => v.Y + v.H) + m) * s));
+        if (x1 <= x0 || y1 <= y0) return null;
+        var part = new System.Windows.Media.Imaging.CroppedBitmap(all, new Int32Rect(x0, y0, x1 - x0, y1 - y0));
+        part.Freeze();
+        return (x0, y0, part);
     }
 
     void SetZ(int after)

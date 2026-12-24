@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 登录时最先运行的小程序。编译成机器码，不依赖 .NET 运行时，几十毫秒就能画出界面。由 tools\build-boot.ps1 编译，再嵌进 MacDesk.exe。 -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>MacDesk.Boot</RootNamespace>
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <EventSourceSupport>false</EventSourceSupport>
+    <StackTraceSupport>false</StackTraceSupport>
+    <NoWarn>CS0649</NoWarn>
+    <DebugType>none</DebugType>
+    <ApplicationIcon>..\src\app.ico</ApplicationIcon>
+    <Product>MacDesk</Product>
+    <Description>MacDesk 开机先导</Description>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+
+</Project>

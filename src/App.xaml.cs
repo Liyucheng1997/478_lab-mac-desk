@@ -18,11 +18,15 @@ public partial class App : Application
     static SettingsWindow? settingsWindow;
     static bool cleaned;
 
+    /// <summary>这次是开机时由先导程序拉起的。</summary>
+    public static bool Booted { get; private set; }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         StartupLog.Mark("运行时");
         base.OnStartup(e);
         Cfg = Settings.Load();
+        Booted = e.Args.Contains("--booted");
 
         // 应急开关：MacDesk.exe --restore 只把任务栏和桌面图标恢复原状然后退出。
         if (e.Args.Contains("--restore")) { SystemTweaks.RestoreTaskbar(); SystemTweaks.ShowDesktopIcons(true); Shutdown(); return; }
@@ -60,7 +64,8 @@ public partial class App : Application
         Tracker.Start();
         Desk.Apply();
         StartupLog.Mark("桌面分组");
-        IconFactory.WhenIdle(() => { StartupLog.Mark("图标全部就绪"); StartupLog.Write(); });
+        IconFactory.WhenIdle(() => { StartupLog.Mark("图标全部就绪"); StartupLog.Write(); Dispatcher.BeginInvoke(Snapshot.HandOver, DispatcherPriority.ContextIdle); });
+        Snapshot.Start();
         Tracker.Refreshed += Desk.CheckZOrder;
         Tracker.Refreshed += CheckFullscreen;
 

@@ -25,6 +25,7 @@ public partial class DockWindow : Window
         public AppEntry App = new();
         public bool Pinned;
         public Glass.Sprite? Icon, Dot;
+        public ImageSource? Image;
         public Glass.Surface? Big, Small;      // 放大时用的大图；静止时用的、和屏幕像素一一对应的小图
         public List<IntPtr> Wins = new();      // 按叠放次序，最近用过的在前
         public List<IntPtr> Windows { get; } = new();   // 同一批窗口，按出现的先后，轮换和预览都用这个顺序
@@ -166,6 +167,49 @@ public partial class DockWindow : Window
     }
 
     public void ReloadIcons() { foreach (var it in items) LoadIcon(it); }
+
+    /// <summary>静止时的画面，只含固定的应用和废纸篓（见 Snapshot）。实时模糊截不到，用模糊过的壁纸代替。</summary>
+    public (int x, int y, System.Windows.Media.Imaging.BitmapSource image)? Picture()
+    {
+        if (Cfg.AutoHideDock) return null;
+        var show = items.Where(i => i.Pinned || i.Kind == "trash" || i.Kind == "sep" && i.App.Key == "trash").ToList();
+        double padX = S * 0.13, padBot = S * 0.17, w = show.Sum(i => BaseW(i) + IconGap) - IconGap + padX * 2, h = BarH;
+        const double m = 34;   // 留出投影
+        double left = Math.Round((Width - w) / 2 * Native.Scale) / Native.Scale, top = Native.ScreenH / Native.Scale - BottomMargin - h;
+
+        var canvas = new Canvas { Width = w + m * 2, Height = h + m + BottomMargin };
+        void Put(FrameworkElement e, double x, double y, double ew, double eh) { e.Width = ew; e.Height = eh; Canvas.SetLeft(e, x); Canvas.SetTop(e, y); canvas.Children.Add(e); }
+        Put(new SoftShadow(Radius, 24, 7, 0.32), m, m, w, h);
+        Put(new Border { CornerRadius = new CornerRadius(Radius), Background = Wallpaper.Slice(left, top, w, h) }, m, m, w, h);
+        var tint = new Border { CornerRadius = new CornerRadius(Radius), BorderThickness = new Thickness(1) };
+        tint.SetResourceReference(Border.BackgroundProperty, "DockTint");
+        tint.SetResourceReference(Border.BorderBrushProperty, "GlassEdge");
+        Put(tint, m, m, w, h);
+        var sheen = new Border { CornerRadius = new CornerRadius(Radius - 1) };
+        sheen.SetResourceReference(Border.BackgroundProperty, "GlassSheen");
+        Put(sheen, m + 1, m + 1, w - 2, h - 2);
+        double x = m + padX, y = m + h - padBot - S;
+        foreach (var it in show)
+        {
+            if (it.Kind == "sep")
+            {
+                var line = new Rectangle();
+                line.SetResourceReference(Shape.FillProperty, "DockSep");
+                Put(line, x + BaseW(it) / 2, y + S * 0.11, 1 / Native.Scale, S * 0.78);
+            }
+            else
+            {
+                var img = new Image { Source = it.Image };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                Put(img, x, y, S, S);
+            }
+            x += BaseW(it) + IconGap;
+        }
+        canvas.Measure(new Size(canvas.Width, canvas.Height));
+        canvas.Arrange(new Rect(0, 0, canvas.Width, canvas.Height));
+        canvas.UpdateLayout();
+        return ((int)Math.Round((left - m) * Native.Scale), (int)Math.Round((top - m) * Native.Scale), Snapshot.Draw(canvas, canvas.Width, canvas.Height));
+    }
 
     static double Radius => S * 0.36;
 
@@ -341,6 +385,7 @@ public partial class DockWindow : Window
         void Use(ImageSource src)
         {
             if (it.Icon == null) return;
+            it.Image = src;
             Glass.Surface? big = it.Big, small = it.Small;
             it.Big = new Glass.Surface(Glass.Resize(src, px));
             it.Small = new Glass.Surface(Glass.Resize(src, (int)Math.Round(S * Native.Scale)));

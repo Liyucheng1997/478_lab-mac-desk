@@ -62,6 +62,7 @@ public class Settings
 
     public void Save()
     {
+        Snapshot.Touch();   // 固定的应用、分组、大小都在设置里，变了就要重存开机画面
         try
         {
             Directory.CreateDirectory(Dir);

@@ -9,7 +9,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>MacDesk</AssemblyName>
     <RootNamespace>MacDesk</RootNamespace>
-    <Version>0.2.5</Version>
+    <Version>0.2.6</Version>
     <!-- 预编译成机器码：开机时 CPU 最忙，省掉现场编译 -->
     <PublishReadyToRun Condition="'$(RuntimeIdentifier)' != ''">true</PublishReadyToRun>
     <TieredPGO>false</TieredPGO>
@@ -19,5 +19,10 @@
     <Description>把 Windows 11 桌面变成 macOS 风格：菜单栏、程序坞、启动台</Description>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
   </PropertyGroup>
+
+  <!-- 开机先导，由 tools\build-boot.ps1 编译；没编译过就不带，自启动时直接启动 MacDesk.exe -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\boot\out\MacDeskBoot.exe" LogicalName="MacDeskBoot.exe" Condition="Exists('..\boot\out\MacDeskBoot.exe')"/>
+  </ItemGroup>
 
 </Project>

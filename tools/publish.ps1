@@ -11,6 +11,9 @@ Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 # 两种打包方式共用中间目录会互相污染，每次都清掉
 Remove-Item (Join-Path $root 'src\obj'), (Join-Path $root 'src\bin') -Recurse -Force -ErrorAction SilentlyContinue
 
+# 开机先导要先编译好，两个版本都会嵌进去
+& (Join-Path $PSScriptRoot 'build-boot.ps1')
+
 # 独立版必须用 IncludeAllContentForSelfExtract：WPF 的 DirectWriteForwarder 是混合模式程序集，
 # 不能从单文件包里直接加载，不完整解压的话启动就会崩溃（BadImageFormatException）。
 dotnet publish $proj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true `

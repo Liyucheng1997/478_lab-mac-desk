@@ -12,6 +12,8 @@ namespace MacDesk;
 /// 不用注册表的 Run 项：资源管理器要等桌面加载完，才把里面的程序一个接一个地启动，
 /// 排在后面的要等上几十秒。计划任务在登录的那一刻就执行，不用排队。
 /// 代价是启动时任务栏和桌面可能还没出来，见 App.WaitForShell。
+///
+/// 任务启动的不是 MacDesk.exe 本身，而是很小的先导程序（boot 目录），由它遮住 Windows 桌面、再拉起 MacDesk.exe。
 /// </summary>
 internal static class AutoStart
 {
@@ -51,8 +53,10 @@ internal static class AutoStart
             try
             {
                 var task = ReadTask();
-                bool moved = task is { enabled: true } && !string.Equals(task.Value.exe, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
+                var (exe, args) = Command;
+                bool moved = task is { enabled: true } t && !(t.exe.Equals(exe, StringComparison.OrdinalIgnoreCase) && t.args.Equals(args, StringComparison.OrdinalIgnoreCase));
                 if (moved || RunEntryActive()) Enabled = true;
+                else if (task is { enabled: true }) InstallBoot();   // 更新后换上新版先导
             }
             catch (Exception ex) { App.Log(ex); }
         }) { IsBackground = true, Priority = ThreadPriority.BelowNormal };
@@ -69,12 +73,32 @@ internal static class AutoStart
         return service.GetFolder("\\");
     }
 
-    static (bool enabled, string exe)? ReadTask()
+    static string BootPath => Path.Combine(Settings.Dir, "MacDeskBoot.exe");
+    static bool HasBoot => typeof(AutoStart).Assembly.GetManifestResourceInfo("MacDeskBoot.exe") != null;
+
+    /// <summary>计划任务要执行的命令。编译时没带先导就直接启动自己。</summary>
+    static (string exe, string args) Command => HasBoot ? (BootPath, $"\"{Environment.ProcessPath}\"") : (Environment.ProcessPath!, "");
+
+    /// <summary>把嵌在程序里的先导放到数据目录；内容一样就不动。</summary>
+    static void InstallBoot()
+    {
+        if (!HasBoot) return;
+        using var res = typeof(AutoStart).Assembly.GetManifestResourceStream("MacDeskBoot.exe")!;
+        var bytes = new byte[res.Length];
+        res.ReadExactly(bytes);
+        if (File.Exists(BootPath) && File.ReadAllBytes(BootPath).AsSpan().SequenceEqual(bytes)) return;
+        Directory.CreateDirectory(Settings.Dir);
+        File.WriteAllBytes(BootPath + ".new", bytes);
+        File.Move(BootPath + ".new", BootPath, true);
+    }
+
+    static (bool enabled, string exe, string args)? ReadTask()
     {
         dynamic task;
         try { task = Root().GetTask(TaskName); }
         catch (Exception ex) when (ex is FileNotFoundException or COMException { HResult: unchecked((int)0x80070002) }) { return null; }
-        return ((bool)task.Enabled, ((string)task.Definition.Actions[1].Path).Trim('"'));
+        dynamic action = task.Definition.Actions[1];
+        return ((bool)task.Enabled, ((string)action.Path).Trim('"'), (string?)action.Arguments ?? "");
     }
 
     static void DeleteTask()
@@ -83,13 +107,18 @@ internal static class AutoStart
         catch (Exception ex) when (ex is FileNotFoundException or COMException { HResult: unchecked((int)0x80070002) }) { }
     }
 
-    static void WriteTask() => Root().RegisterTask(TaskName, TaskXml(Environment.ProcessPath!), 6 /* 新建或更新 */, null, null, 3 /* 用当前登录的用户身份 */);
+    static void WriteTask()
+    {
+        InstallBoot();
+        var (exe, args) = Command;
+        Root().RegisterTask(TaskName, TaskXml(exe, args), 6 /* 新建或更新 */, null, null, 3 /* 用当前登录的用户身份 */);
+    }
 
     /// <summary>
     /// 默认值里有几项必须改：Priority 默认是 7（CPU 和磁盘都低优先级，开机时会被别的程序挤到后面，
     /// 从 MacDesk 打开的应用也会继承），默认用电池时不启动，默认运行三天后强行结束。
     /// </summary>
-    static string TaskXml(string exe)
+    static string TaskXml(string exe, string args)
     {
         string user = SecurityElement.Escape(WindowsIdentity.GetCurrent().User!.Value)!;
         return $"""
@@ -107,7 +136,7 @@ internal static class AutoStart
                 <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
                 <Priority>4</Priority>
               </Settings>
-              <Actions Context="Author"><Exec><Command>{SecurityElement.Escape(exe)}</Command></Exec></Actions>
+              <Actions Context="Author"><Exec><Command>{SecurityElement.Escape(exe)}</Command><Arguments>{SecurityElement.Escape(args)}</Arguments></Exec></Actions>
             </Task>
             """;
     }

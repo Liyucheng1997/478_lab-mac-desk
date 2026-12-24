@@ -1,4 +1,5 @@
 bin/
+boot/out/
 obj/
 dist/
 .vs/

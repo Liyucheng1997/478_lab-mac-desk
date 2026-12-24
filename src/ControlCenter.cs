@@ -34,13 +34,13 @@ internal sealed class ControlCenter : BarPanel
         wifi.Toggled += () => Flip(wifi, Radios.Kind.Wifi);
         bluetooth.Clicked += () => Flip(bluetooth, Radios.Kind.Bluetooth);
         dark.Clicked += () => { App.Cfg.Appearance = Theme.IsDark ? "light" : "dark"; App.ApplySettings(true); ShowDark(); };
-        shot.Clicked += () => { Leave(); Native.SendKeys(Native.VK_LWIN, 0x10 /* Shift */, 0x53); };
+        shot.Clicked += () => { if (AiBot.Capture(Leave)) return; Leave(); Native.SendKeys(Native.VK_LWIN, 0x10 /* Shift */, 0x53); };
         shot.Set(false, "选取屏幕区域");
         wifi.Set(false, "…"); bluetooth.Set(false, "…");
         ShowDark();
 
-        sound.Moved += v => { muted = false; ShowSpeaker(v); setVolume.Push(v); };
-        sound.IconClicked += () => { muted = !muted; bool m = muted; _ = Task.Run(() => Volume.Mute(m)); Load(false); };
+        sound.Moved += v => { muted = false; ShowSpeaker(v); setVolume.Push(v); Chime.Soon(); };
+        sound.IconClicked += () => { muted = !muted; bool m = muted; _ = Task.Run(() => Volume.Mute(m)); if (!m) Chime.Soon(); Load(false); };
         Load(true);
     }
 

@@ -63,6 +63,17 @@ public partial class MenuBarWindow : Window
 
     public void Unregister() => reg?.Remove();
 
+    /// <summary>不含时间、电量和应用名的画面（见 Snapshot）。藏起、画完、恢复在同一步里做完，屏幕上看不出来。</summary>
+    public System.Windows.Media.Imaging.BitmapSource Picture()
+    {
+        UIElement[] stale = [appText, clockText, batteryItem];
+        var was = stale.Select(e => e.Visibility).ToArray();
+        foreach (var e in stale) if (e.Visibility == Visibility.Visible) e.Visibility = Visibility.Hidden;   // Hidden 还占着位置，其余的不会挪
+        Back.UpdateLayout();
+        try { return Snapshot.Draw(Back, Width, Height); }
+        finally { for (int i = 0; i < stale.Length; i++) stale[i].Visibility = was[i]; }
+    }
+
     void RefreshGlass() => Back.Background = Wallpaper.Slice(0, 0, Width, Height);
 
     public void BringToTop() => Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
