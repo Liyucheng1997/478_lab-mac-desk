@@ -9,7 +9,7 @@ using Microsoft.Win32;
 
 namespace MacDesk;
 
-/// <summary>对 Windows 本身做的改动：隐藏任务栏、壁纸、开机自启。全部可还原。</summary>
+/// <summary>对 Windows 本身做的改动：隐藏任务栏、壁纸。全部可还原。</summary>
 internal static class SystemTweaks
 {
     static DispatcherTimer? keepHidden;
@@ -17,6 +17,12 @@ internal static class SystemTweaks
     public static bool Peeking { get; private set; }
 
     static IntPtr Tray => Native.FindWindowW("Shell_TrayWnd", null);
+
+    /// <summary>任务栏已经建好并且能响应。刚登录时我们可能比资源管理器先启动，这时改任务栏、占位都不会生效。</summary>
+    public static bool ShellReady
+    {
+        get { IntPtr tray = Tray; return tray != IntPtr.Zero && Native.SendMessageTimeoutW(tray, 0 /* WM_NULL */, IntPtr.Zero, null!, 2 /* SMTO_ABORTIFHUNG */, 50, out _) != IntPtr.Zero; }
+    }
 
     static int GetState()
     {
@@ -32,6 +38,7 @@ internal static class SystemTweaks
 
     public static void HideTaskbar()
     {
+        if (Tray == IntPtr.Zero) return;   // 这时读到的原状态是错的，不能存；App.WaitForShell 会再来
         var cfg = App.Cfg;
         // 先把原状态落盘，再动手：即使之后崩溃，--restore 也能恢复。
         if (cfg.TaskbarOrigState == null) { cfg.TaskbarOrigState = GetState(); cfg.Save(); }
@@ -42,14 +49,16 @@ internal static class SystemTweaks
         {
             // 资源管理器偶尔会把任务栏重新显示出来（比如它自己重启后）。
             keepHidden = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            keepHidden.Tick += (_, _) =>
-            {
-                if (Peeking || App.Cfg.TaskbarOrigState == null) return;
-                IntPtr tray = Tray;
-                if (tray != IntPtr.Zero && Native.IsWindowVisible(tray)) { SetState(1); Native.ShowWindow(tray, Native.SW_HIDE); }
-            };
+            keepHidden.Tick += (_, _) => KeepHidden();
         }
         keepHidden.Start();
+    }
+
+    public static void KeepHidden()
+    {
+        if (Peeking || App.Cfg.TaskbarOrigState == null) return;
+        IntPtr tray = Tray;
+        if (tray != IntPtr.Zero && Native.IsWindowVisible(tray)) { SetState(1); Native.ShowWindow(tray, Native.SW_HIDE); }
     }
 
     public static void RestoreTaskbar()
@@ -171,24 +180,5 @@ internal static class SystemTweaks
         enc.Frames.Add(BitmapFrame.Create(bmp));
         using var fs = File.Create(file);
         enc.Save(fs);
-    }
-
-    // ---------- 开机自启 ----------
-
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-
-    public static bool AutoStart
-    {
-        get { try { using var k = Registry.CurrentUser.OpenSubKey(RunKey); return k?.GetValue("MacDesk") != null; } catch { return false; } }
-        set
-        {
-            try
-            {
-                using var k = Registry.CurrentUser.CreateSubKey(RunKey);
-                if (value) k.SetValue("MacDesk", "\"" + Environment.ProcessPath + "\"");
-                else k.DeleteValue("MacDesk", false);
-            }
-            catch (Exception ex) { App.Log(ex); }
-        }
     }
 }

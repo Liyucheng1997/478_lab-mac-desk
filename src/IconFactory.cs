@@ -34,12 +34,15 @@ internal static class IconFactory
         if (cache.TryGetValue(key, out var hit)) { done(hit); return; }
         if (worker == null)
         {
-            worker = new Thread(Work) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "Icons" };
+            worker = new Thread(Work) { IsBackground = true, Name = "Icons" };
             worker.SetApartmentState(ApartmentState.STA);
             worker.Start();
         }
         queue.Add(new Job(key, path, px, plate, done));
     }
+
+    /// <summary>目前排队的图标都做完以后，在界面线程上调用一次。首批图标用正常优先级赶出来，之后降下去，不和动画抢 CPU。</summary>
+    public static void WhenIdle(Action done) => queue.Add(new Job("", "", 0, false, _ => done()));
 
     static void Work()
     {
@@ -47,6 +50,7 @@ internal static class IconFactory
         {
             try
             {
+                if (job.Px == 0) { Thread.CurrentThread.Priority = ThreadPriority.BelowNormal; Application.Current?.Dispatcher.BeginInvoke(() => job.Done(null!)); continue; }
                 if (!cache.TryGetValue(job.Key, out var icon))
                 {
                     var src = ShellUtil.GetEntryIcon(job.Path);

@@ -9,7 +9,10 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>MacDesk</AssemblyName>
     <RootNamespace>MacDesk</RootNamespace>
-    <Version>0.2.3</Version>
+    <Version>0.2.4</Version>
+    <!-- 预编译成机器码：开机时 CPU 最忙，省掉现场编译 -->
+    <PublishReadyToRun Condition="'$(RuntimeIdentifier)' != ''">true</PublishReadyToRun>
+    <TieredPGO>false</TieredPGO>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <Product>MacDesk</Product>

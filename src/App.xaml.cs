@@ -20,6 +20,7 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        StartupLog.Mark("运行时");
         base.OnStartup(e);
         Cfg = Settings.Load();
 
@@ -27,10 +28,10 @@ public partial class App : Application
         if (e.Args.Contains("--restore")) { SystemTweaks.RestoreTaskbar(); SystemTweaks.ShowDesktopIcons(true); Shutdown(); return; }
 
         // MacDesk.exe --quit：通知正在运行的那一个正常退出（会恢复任务栏）。
-        var quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "MacDesk.QuitSignal");
+        var quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "MacDesk.QuitSignal" + Settings.DebugTag);
         if (e.Args.Contains("--quit")) { quitSignal.Set(); Shutdown(); return; }
 
-        mutex = new Mutex(true, "MacDesk.SingleInstance", out bool first);
+        mutex = new Mutex(true, "MacDesk.SingleInstance" + Settings.DebugTag, out bool first);
         if (!first) { mutex = null; Shutdown(); return; }
         new Thread(() => { quitSignal.WaitOne(); Dispatcher.BeginInvoke(Quit); }) { IsBackground = true }.Start();
 
@@ -39,22 +40,27 @@ public partial class App : Application
         SessionEnding += (_, _) => Cleanup();
 
         Wallpaper.Init();
+        StartupLog.Mark("壁纸");
         Theme.Init();
         if (Cfg.Pinned == null) { Cfg.Pinned = AppCatalog.DefaultPinned(); Cfg.Save(); }
-        AppCatalog.LoadAsync();
         Tracker = new AppTracker();
 
         // 先让 Windows 任务栏让出位置，再注册我们自己的栏。
-        if (Cfg.HideTaskbar) SystemTweaks.HideTaskbar();
+        bool shellReady = SystemTweaks.ShellReady;
+        if (Cfg.HideTaskbar && shellReady) SystemTweaks.HideTaskbar();
 
         Bar = new MenuBarWindow();
         Bar.Show();
+        StartupLog.Mark("菜单栏");
         Dock = new DockWindow();
         Dock.ShowDock();
+        StartupLog.Mark("程序坞");
         Pad = new LaunchpadWindow();
         Desk = new DesktopWindow();
         Tracker.Start();
         Desk.Apply();
+        StartupLog.Mark("桌面分组");
+        IconFactory.WhenIdle(() => { StartupLog.Mark("图标全部就绪"); StartupLog.Write(); });
         Tracker.Refreshed += Desk.CheckZOrder;
         Tracker.Refreshed += CheckFullscreen;
 
@@ -64,10 +70,53 @@ public partial class App : Application
         settle.Start();
         SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() => { Bar.Reposition(); Dock.Reconfigure(); Desk.Reposition(); });
 
-        if (SystemTweaks.AutoStart) SystemTweaks.AutoStart = true;   // exe 换了位置时，让自启动项跟过来
+        if (shellReady) AppCatalog.LoadAsync(); else WaitForShell();
+        AutoStart.MaintainAsync();
         Updater.StartAutoCheck();
 
         if (Cfg.FirstRun) { Cfg.FirstRun = false; Cfg.Save(); ShowSettings(); }
+    }
+
+    /// <summary>
+    /// 开机自启动时我们和资源管理器同时启动，界面先显示出来，要靠资源管理器配合的部分在这里补上：
+    /// 任务栏和桌面图标一出现就藏起来，重新占位，再补一遍当时可能没取到的图标、应用清单和动态壁纸。
+    /// </summary>
+    static void WaitForShell()
+    {
+        StartupLog.Mark("等待资源管理器");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        TimeSpan? ready = null;
+        var later = new Queue<int>([2, 6, 15, 30]);   // 资源管理器就绪后第几秒再补一遍
+        var t = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(60) };
+        t.Tick += (_, _) =>
+        {
+            if (cleaned) { t.Stop(); return; }   // 正在退出，已经恢复原样，别再藏回去
+            if (Cfg.DesktopBoxes) SystemTweaks.ShowDesktopIcons(false);
+            if (ready == null)
+            {
+                if (!SystemTweaks.ShellReady)
+                {
+                    if (clock.Elapsed.TotalMinutes > 3) { t.Stop(); AppCatalog.LoadAsync(); }   // 用了别的外壳程序，没有任务栏
+                    return;
+                }
+                ready = clock.Elapsed;
+                if (Cfg.HideTaskbar) SystemTweaks.HideTaskbar();
+                Bar.Reposition(true);
+                Dock.Reconfigure(true);
+                Desk.ShellStarted();
+                AppCatalog.LoadAsync();
+                StartupLog.Mark("资源管理器就绪");
+                StartupLog.Write();
+                return;
+            }
+            SystemTweaks.KeepHidden();   // 资源管理器初始化时会反复把任务栏显示出来，平时一秒查一次太慢，会闪
+            if ((clock.Elapsed - ready.Value).TotalSeconds < later.Peek()) return;
+            int at = later.Dequeue();
+            Wallpaper.ReloadSoon();
+            if (at is 6 or 30) { Dock.ReloadIcons(); Desk.ReloadIcons(); AppCatalog.LoadAsync(); }
+            if (later.Count == 0) t.Stop();
+        };
+        t.Start();
     }
 
     /// <summary>设置窗口里任何一项变化后调用。</summary>

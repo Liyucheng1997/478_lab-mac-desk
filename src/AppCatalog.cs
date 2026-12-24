@@ -49,6 +49,7 @@ internal static class AppCatalog
             foreach (var a in list) a.Category = Category.Of(a.Name, a.Key);
             var map = new Dictionary<string, string>();
             foreach (var a in list) map[a.Key] = a.Name;
+            if (Apps.Count > 0 && Apps.Select(a => a.Key).SequenceEqual(list.Select(a => a.Key))) return;   // 重读后没有变化
             names = map;
             Apps = list;
             System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => Loaded?.Invoke());

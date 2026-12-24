@@ -45,7 +45,7 @@ C# / WPF 编写，单个 exe，退出后 Windows 桌面完全恢复原样。
 - 隐藏 Windows 任务栏
 - 浅色 / 深色外观，可同时切换 Windows 的深浅色
 - 可选的渐变壁纸（程序生成，关掉开关就换回原来的壁纸）
-- 开机自启动
+- 开机自启动：用登录时触发的计划任务（任务名「MacDesk 用户名」），登录后立即出现，不排在其他自启动程序后面
 - 有全屏应用（视频、游戏）时菜单栏和程序坞自动让开
 
 ## 运行
@@ -73,7 +73,7 @@ dotnet run --project src -c Release
 - 正常退出：⌘ 菜单 →「退出 MacDesk（恢复 Windows 桌面）」，或命令行 `MacDesk.exe --quit`
 - 万一程序被强行结束、任务栏或桌面图标没回来：运行 `MacDesk.exe --restore`
 
-设置保存在 `%AppData%\MacDesk\settings.json`，出错日志在同目录的 `error.log`。调试时可以设环境变量 `MACDESK_DIR` 换一个数据目录，不碰正式设置。
+设置保存在 `%AppData%\MacDesk\settings.json`，出错日志在同目录的 `error.log`，每次启动各阶段的耗时在 `startup.log`。调试时可以设环境变量 `MACDESK_DIR` 换一个数据目录，不碰正式设置。
 
 ## 目前做不到的
 

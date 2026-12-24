@@ -49,6 +49,8 @@ public class Settings
 
     /// <summary>设环境变量 MACDESK_DIR 可以换一个数据目录，调试时不碰正式设置。</summary>
     public static string Dir => Environment.GetEnvironmentVariable("MACDESK_DIR") is { Length: > 0 } dir ? dir : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacDesk");
+    /// <summary>调试实例用自己的单实例锁和退出信号，可以和正式运行的那个并存。</summary>
+    public static string DebugTag => Environment.GetEnvironmentVariable("MACDESK_DIR") is { Length: > 0 } dir ? "." + dir.ToLowerInvariant().Replace('\\', '/') : "";
     static string File_ => System.IO.Path.Combine(Dir, "settings.json");
 
     public static Settings Load()

@@ -22,7 +22,7 @@ public partial class SettingsWindow : Window
         MagnifyScale.Value = c.MagnifyScale;
         AutoHide.IsChecked = c.AutoHideDock;
         HideTaskbar.IsChecked = c.HideTaskbar;
-        AutoStart.IsChecked = SystemTweaks.AutoStart;
+        AutoStart.IsChecked = MacDesk.AutoStart.Enabled;
         AutoUpdate.IsChecked = c.AutoCheckUpdate;
         VersionText.Text = "当前版本 " + Updater.Current;
         loading = false;
@@ -65,7 +65,7 @@ public partial class SettingsWindow : Window
         SystemTweaks.ApplyWallpaper(App.Cfg.UseWallpaper);
     }
 
-    void AutoStart_Click(object sender, RoutedEventArgs e) => SystemTweaks.AutoStart = AutoStart.IsChecked == true;
+    void AutoStart_Click(object sender, RoutedEventArgs e) => MacDesk.AutoStart.Enabled = AutoStart.IsChecked == true;
 
     void Tab_Checked(object sender, RoutedEventArgs e)
     {

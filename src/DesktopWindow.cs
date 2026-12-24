@@ -154,6 +154,15 @@ public class DesktopWindow : Window
         return IntPtr.Zero;
     }
 
+    /// <summary>资源管理器刚建好桌面：重新沉到底，正好压在它上面。</summary>
+    public void ShellStarted()
+    {
+        if (!Cfg.DesktopBoxes || !IsVisible) return;
+        SendToBottom();
+        SystemTweaks.ShowDesktopIcons(false);
+        Reposition();
+    }
+
     void SetZ(int after)
     {
         allowZ = true;

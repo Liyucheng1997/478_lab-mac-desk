@@ -40,7 +40,8 @@ internal static class Wallpaper
     /// <summary>主显示器正在用的壁纸文件。多屏时每块屏幕的壁纸可以不同，不能直接用系统缓存的那一张。</summary>
     static string FindFile()
     {
-        try
+        // 这个接口由资源管理器提供，刚登录它还没起来时去调用会卡住；先用系统转存的那张顶上，稍后会重读
+        if (Native.FindWindowW("Progman", null) != IntPtr.Zero) try
         {
             var dw = (IDesktopWallpaper)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("C2CF3110-460E-4fc1-B9D0-8A1C0C9CC4BD"))!)!;
             try
@@ -141,6 +142,7 @@ internal static class Wallpaper
     static IntPtr LiveWindow()
     {
         IntPtr found = IntPtr.Zero, progman = Native.FindWindowW("Progman", null);
+        if (progman == IntPtr.Zero) return IntPtr.Zero;   // 桌面还没建好
         Native.GetWindowThreadProcessId(progman, out uint shell);
         bool Look(IntPtr h, IntPtr _)
         {

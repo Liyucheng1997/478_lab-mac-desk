@@ -165,6 +165,8 @@ public partial class DockWindow : Window
         Wake();
     }
 
+    public void ReloadIcons() { foreach (var it in items) LoadIcon(it); }
+
     static double Radius => S * 0.36;
 
     /// <summary>底板、投影、圆点、分隔线的贴图；颜色跟着外观和壁纸走。</summary>
