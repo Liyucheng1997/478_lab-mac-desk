@@ -80,6 +80,15 @@ internal static class DesktopItems
         return Category.Of(it.Name, it.Key.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? it.Key : "");
     }
 
+    public static void EmptyTrash()
+    {
+        var info = new Native.SHQUERYRBINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Native.SHQUERYRBINFO>() };
+        if (Native.SHQueryRecycleBinW(null, ref info) == 0 && info.i64NumItems == 0) return;
+        string count = info.i64NumItems > 0 ? $"里面的 {info.i64NumItems} 个项目" : "里面的项目";
+        if (App.Ask("要清倒废纸篓吗？", count + "会被永久删除，无法恢复。", "清倒废纸篓", danger: true))
+            Native.SHEmptyRecycleBinW(IntPtr.Zero, null, 1 /* SHERB_NOCONFIRMATION：上面已经问过了 */);
+    }
+
     /// <summary>删到回收站，由系统负责确认和提权。</summary>
     public static void Delete(string path)
     {

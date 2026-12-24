@@ -701,7 +701,7 @@ public partial class DockWindow : Window
         else if (it.Kind == "trash")
         {
             menu.Add(new("打开", () => ShellUtil.Launch(DesktopItems.Trash)));
-            menu.Add(new("清倒废纸篓…", () => { Native.SHEmptyRecycleBinW(IntPtr.Zero, null, 0); UpdateTrash(); }, Enabled: trashCount != 0));
+            menu.Add(new("清倒废纸篓…", () => { DesktopItems.EmptyTrash(); UpdateTrash(); }, Enabled: trashCount != 0));
         }
         else
         {

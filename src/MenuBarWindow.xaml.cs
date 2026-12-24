@@ -97,11 +97,13 @@ public partial class MenuBarWindow : Window
         batteryItem = AddStatus(battery, () => Open("ms-settings:batterysaver"), "电池");
 
         wifiIcon = Glyph("", 15);
-        AddStatus(wifiIcon, QuickSettings, "网络");
-        AddStatus(Glyph("", 13), () => Native.SendKeys(Native.VK_LWIN, 0x53), "搜索");
-        AddStatus(Glyph("", 14), QuickSettings, "控制中心");
+        Border wifi = null!, center = null!;
+        wifi = AddStatus(wifiIcon, () => WifiPanel.Toggle(wifi), "Wi-Fi");
+        AddStatus(Glyph("", 13), () => { if (!AiBot.OpenSearch()) Native.SendKeys(Native.VK_LWIN, 0x53); }, "搜索");
+        center = AddStatus(Glyph("", 14), () => ControlCenter.Toggle(center, wifi), "控制中心");
         clockText = Label("");
-        AddStatus(clockText, () => Native.SendKeys(Native.VK_LWIN, 0x4E), "通知中心");
+        Border clock = null!;
+        clock = AddStatus(clockText, () => DayPanel.Toggle(clock), "日历和通知");
     }
 
     static TextBlock Label(string text)
@@ -217,8 +219,6 @@ public partial class MenuBarWindow : Window
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); } catch (Exception ex) { App.Log(ex); }
     }
 
-    static void QuickSettings() => Native.SendKeys(Native.VK_LWIN, 0x41);
-
     /// <summary>先把焦点还给目标窗口，再向它发送按键。</summary>
     void KeysToTarget(params ushort[] keys)
     {
@@ -229,8 +229,7 @@ public partial class MenuBarWindow : Window
         timer.Start();
     }
 
-    static bool Confirm(string text) =>
-        MessageBox.Show(text, "MacDesk", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK;
+    static bool Confirm(string question, string ok) => App.Ask(question, "请先保存正在编辑的内容。", ok);
 
     IEnumerable<AppTracker.Win> TargetWindows() => Target is { } t ? App.Tracker.Windows.Where(w => w.Key == t.Key) : [];
 
@@ -248,11 +247,11 @@ public partial class MenuBarWindow : Window
         new("强制退出…", () => Open("taskmgr.exe"), "Ctrl+Shift+Esc"),
         MenuEntry.Sep,
         new("睡眠", () => Native.SetSuspendState(false, false, false)),
-        new("重新启动…", () => { if (Confirm("确定要现在重新启动电脑吗？")) { App.Quit(); Process.Start("shutdown", "/r /t 0"); } }),
-        new("关机…", () => { if (Confirm("确定要现在关机吗？")) { App.Quit(); Process.Start("shutdown", "/s /t 0"); } }),
+        new("重新启动…", () => { if (Confirm("要现在重新启动电脑吗？", "重新启动")) { App.Quit(); Process.Start("shutdown", "/r /t 0"); } }),
+        new("关机…", () => { if (Confirm("要现在关机吗？", "关机")) { App.Quit(); Process.Start("shutdown", "/s /t 0"); } }),
         MenuEntry.Sep,
         new("锁定屏幕", () => Native.LockWorkStation(), "Win+L"),
-        new("退出登录…", () => { if (Confirm("确定要退出登录吗？")) { App.Quit(); Native.ExitWindowsEx(0, 0); } }),
+        new("退出登录…", () => { if (Confirm("要退出登录吗？", "退出登录")) { App.Quit(); Native.ExitWindowsEx(0, 0); } }),
         MenuEntry.Sep,
         new("退出 MacDesk（恢复 Windows 桌面）", App.Quit),
     ];

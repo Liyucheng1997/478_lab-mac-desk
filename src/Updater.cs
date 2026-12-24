@@ -3,8 +3,6 @@ using System.IO;
 using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Threading;
 
 namespace MacDesk;
@@ -63,7 +61,7 @@ internal static class Updater
 
             if (latest <= Current)
             {
-                if (manual) App.Info($"当前已是最新版本（{Current}）。", "检查更新");
+                if (manual) App.Info("已经是最新版本", $"当前版本 {Current}。");
                 return;
             }
 
@@ -80,43 +78,33 @@ internal static class Updater
             }
 
             string notes = (root.TryGetProperty("body", out var b) ? b.GetString() : null) ?? "";
-            if (notes.Length > 500) notes = notes[..500] + "…";
-            string text = $"发现新版本 {latest}（当前 {Current}）。\n\n{notes.Trim()}\n\n";
+            int tail = notes.IndexOf("## 下载", StringComparison.Ordinal);   // 「下载哪个文件」那段对自动更新没用
+            notes = (tail > 0 ? notes[..tail] : notes).Replace("**", "").Replace("`", "").Replace("\r", "").Trim();
+            notes = System.Text.RegularExpressions.Regex.Replace(notes, "(?m)^- ", "• ");
+            string heading = $"MacDesk {latest} 可以更新了";
 
             if (url == null)
             {
-                if (App.Ask(text + "这个版本没有可自动安装的文件，要打开下载页面吗？", "MacDesk 更新"))
+                if (App.Ask(heading, $"当前版本 {Current}。这个版本没有可自动安装的文件，需要到下载页面手动下载。", "打开下载页面", "以后再说", notes))
                     Process.Start(new ProcessStartInfo(ReleasesPage) { UseShellExecute = true });
                 return;
             }
-            if (!App.Ask(text + "现在下载并更新吗？更新时 MacDesk 会自动重启。", "MacDesk 更新")) return;
+            if (!App.Ask(heading, $"当前版本 {Current}。更新时 MacDesk 会自动重启。", "下载并更新", "以后再说", notes)) return;
             await DownloadAndInstall(url, size);
         }
         catch (Exception ex)
         {
             App.Log(ex);
-            if (manual) App.Info("检查更新失败：" + ex.Message, "检查更新");
+            if (manual) App.Info("检查更新失败", ex.Message);
         }
         finally { busy = false; }
     }
 
     static async Task DownloadAndInstall(string url, long size)
     {
-        var bar = new ProgressBar { Height = 6, Minimum = 0, Maximum = 1, Margin = new Thickness(0, 12, 0, 0) };
-        var label = new TextBlock { Text = "正在下载更新…" };
-        var panel = new StackPanel { Margin = new Thickness(22, 18, 22, 22) };
-        panel.Children.Add(label);
-        panel.Children.Add(bar);
-        var win = new Window
-        {
-            Title = "MacDesk 更新", Content = panel, Width = 360, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen, Topmost = true, FontSize = 13,
-            FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Microsoft YaHei UI"),
-        };
         var cts = new CancellationTokenSource();
-        bool done = false;
-        win.Closed += (_, _) => { if (!done) cts.Cancel(); };   // 关掉窗口 = 取消下载
-        win.Show();
+        var win = new MacProgress("正在下载更新", "正在连接…");
+        win.Cancelled += cts.Cancel;
 
         string current = Environment.ProcessPath!;
         string dir = Path.Combine(Settings.Dir, "update");
@@ -137,30 +125,27 @@ internal static class Updater
                 {
                     await dst.WriteAsync(buf.AsMemory(0, n), cts.Token);
                     got += n;
-                    if (total > 0) bar.Value = (double)got / total;
-                    label.Text = $"正在下载更新… {got / 1048576.0:0.0} / {total / 1048576.0:0.0} MB";
+                    win.Report(total > 0 ? (double)got / total : 0, $"{got / 1048576.0:0.0} / {total / 1048576.0:0.0} MB");
                 }
             }
             if (size > 0 && new FileInfo(tmp).Length != size) throw new Exception("下载的文件不完整，请稍后再试。");
 
             // 正在运行的 exe 不能覆盖，但可以改名：旧的改成 .old，新的放到原位置。
-            label.Text = "正在安装…";
+            win.Lock("正在安装…");
             try { File.Delete(old); } catch { }
             File.Move(current, old);
             try { File.Move(tmp, current); }
             catch { File.Move(old, current); throw; }
 
-            done = true;
-            win.Close();
+            win.Finish();
             App.RestartInto(current);
         }
         catch (OperationCanceledException) { try { File.Delete(tmp); } catch { } }
         catch (Exception ex)
         {
             App.Log(ex);
-            done = true;
-            win.Close();
-            App.Info("更新失败：" + ex.Message + "\n\n可以到下载页面手动下载新版本。", "MacDesk 更新");
+            win.Finish();
+            App.Info("更新失败", ex.Message + "\n\n可以到下载页面手动下载新版本。");
         }
     }
 }

@@ -145,14 +145,12 @@ public partial class App : Application
     }
 
     public static void ShowAbout() =>
-        Info($"MacDesk {Updater.Current}\n\n把 Windows 11 桌面变成 macOS 风格：\n顶部菜单栏、底部程序坞、启动台、桌面图标分类。\n\n退出 MacDesk 后，任务栏和桌面图标会自动恢复。", "关于 MacDesk");
+        Info("MacDesk", $"版本 {Updater.Current}\n\n把 Windows 11 桌面变成 macOS 风格：菜单栏、程序坞、启动台、桌面图标分类。\n\n退出后，任务栏和桌面图标会自动恢复。");
 
-    // 本程序平时不在前台，普通消息框可能被别的窗口压住，所以用 DefaultDesktopOnly 让它出现在最前面。
-    public static void Info(string text, string title) =>
-        MessageBox.Show(text, title, MessageBoxButton.OK, MessageBoxImage.Information, MessageBoxResult.OK, MessageBoxOptions.DefaultDesktopOnly);
+    public static void Info(string heading, string text) => MacDialog.Show(heading, text);
 
-    public static bool Ask(string text, string title) =>
-        MessageBox.Show(text, title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes, MessageBoxOptions.DefaultDesktopOnly) == MessageBoxResult.Yes;
+    public static bool Ask(string heading, string text, string ok, string cancel = "取消", string? notes = null, bool danger = false) =>
+        MacDialog.Show(heading, text, ok, cancel, notes, danger);
 
     /// <summary>更新完成后：恢复桌面、放开单实例锁，然后启动新版本。</summary>
     public static void RestartInto(string exe)

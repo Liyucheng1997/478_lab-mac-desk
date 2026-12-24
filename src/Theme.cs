@@ -37,6 +37,9 @@ internal static class Theme
         Set("MenuSep", dark ? "#26FFFFFF" : "#1F000000");
         Set("PageBg", dark ? "#FF1E1E20" : "#FFF2F2F5");
         Set("CardBg", dark ? "#FF2C2C2E" : "#FFFFFFFF");
+        Set("DialogButton", dark ? "#33FFFFFF" : "#1A000000");
+        Set("Festival", dark ? "#FF4CD07D" : "#FF1E9E50");
+        Set("DialogInset", dark ? "#1FFFFFFF" : "#0D000000");
         Set("ButtonBg", dark ? "#FF48484A" : "#FFE6E6EA");
         Set("SwitchOff", dark ? "#FF505054" : "#FFD9D9DE");
         Set("DockTint", dark ? "#5C1C1C20" : "#48FFFFFF");

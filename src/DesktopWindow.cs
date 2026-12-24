@@ -741,7 +741,7 @@ public class DesktopWindow : Window
         var menu = new List<MenuEntry> { new("打开", () => ShellUtil.Launch(key)) };
         if (key == DesktopItems.Trash)
         {
-            menu.Add(new("清倒废纸篓…", () => Native.SHEmptyRecycleBinW(IntPtr.Zero, null, 0)));
+            menu.Add(new("清倒废纸篓…", DesktopItems.EmptyTrash));
             menu.Add(MenuEntry.Sep);
             menu.Add(new("移到分组…", () => MoveMenu(t)));
             ShowMenu(anchor ?? t.Visual, menu);
@@ -806,7 +806,7 @@ public class DesktopWindow : Window
 
     public void ResetBoxes()
     {
-        if (!App.Ask("要按类型重新整理所有桌面图标吗？\n\n你手动调整过的分组、顺序和名称会被清掉，桌面上的文件不受影响。", "重新自动分类")) return;
+        if (!App.Ask("要重新整理所有桌面图标吗？", "会按类型重新分组，你手动调整过的分组、顺序和名称会被清掉。桌面上的文件不受影响。", "重新整理")) return;
         Cfg.Boxes.Clear();
         Rescan(true);
     }
