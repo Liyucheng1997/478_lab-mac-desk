@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace MacDesk;
 
-/// <summary>系统通知：读取、逐条移除、全部清除（Windows.UI.Notifications.Management）。只在后台线程用。</summary>
+/// <summary>系统通知：读取、移除（Windows.UI.Notifications.Management）。只在后台线程用。</summary>
 internal static class Notifications
 {
     public record Note(uint Id, string App, string AppId, DateTime Time, string Title, string Text);
@@ -36,8 +36,13 @@ internal static class Notifications
         return list.OrderByDescending(n => n.Time).ToList();
     }, new List<Note>());
 
-    public static void Remove(uint id) => With(l => { WinRt.Call(l, 13, id); return 0; }, 0);
-    public static void Clear() => With(l => { WinRt.Call(l, 12); return 0; }, 0);
+    /// <summary>逐条移除。不用系统的 ClearNotifications：它会报 0x80070490（找不到元素），一条也不删。</summary>
+    public static void Remove(params uint[] ids) => With(l =>
+    {
+        foreach (uint id in ids)
+            try { WinRt.Call(l, 13, id); } catch (COMException ex) { App.Log(ex); }   // 一条删不掉不影响其余的
+        return 0;
+    }, 0);
 
     static T With<T>(Func<IntPtr, T> use, T none)
     {

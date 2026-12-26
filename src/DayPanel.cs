@@ -25,6 +25,7 @@ internal sealed class DayPanel : BarPanel
     Dictionary<DateTime, List<Agenda>> items = new();
     DateTime stamp, loaded = DateTime.MinValue;   // 读到的数据的时间，和它从哪天开始
     List<Notifications.Note>? inbox;
+    int dropping, drops;   // 正在移除通知的次数、已经移除完的次数
     string drawnNotes = "?", trouble = "";
     bool showDone, busy;
 
@@ -53,7 +54,7 @@ internal sealed class DayPanel : BarPanel
         Body.Children.Add(agendaView = Scroller(agenda));
         Body.Children.Add(Line());
         noteHead.Children.Add(Label("通知", 14, bold: true));
-        clear = Pill("全部清除", () => { inbox = []; DrawNotes(); _ = Task.Run(Notifications.Clear); });
+        clear = Pill("全部清除", () => Dismiss(inbox ?? []));
         DockPanel.SetDock(clear, Dock.Right);
         noteHead.Children.Add(clear);
         Body.Children.Add(noteHead);
@@ -96,6 +97,7 @@ internal sealed class DayPanel : BarPanel
         try
         {
             DateTime from = First, to = from.AddDays(Weeks * 7), known = stamp;
+            int before = drops;
             var (now, found, error, got) = await Task.Run(() =>
             {
                 var time = TickTick.Stamp;
@@ -108,7 +110,7 @@ internal sealed class DayPanel : BarPanel
             if (Gone) return;
             if (found != null && from == First) { items = found; stamp = now; loaded = from; trouble = ""; DrawMonth(); DrawDay(); }
             else if (error.Length > 0 && error != trouble) { trouble = error; DrawDay(); }
-            inbox = got;
+            if (dropping == 0 && before == drops) inbox = got;   // 读的同时在移除通知：读到的可能是旧的，等下一轮
             DrawNotes();
             Fit();
         }
@@ -248,6 +250,19 @@ internal sealed class DayPanel : BarPanel
         else foreach (var n in inbox) notes.Children.Add(Card(n));
     }
 
+    /// <summary>先从界面上拿掉，再到后台真正移除。</summary>
+    async void Dismiss(List<Notifications.Note> old)
+    {
+        uint[] ids = old.Select(n => n.Id).ToArray();
+        inbox = inbox?.Where(n => !ids.Contains(n.Id)).ToList();
+        DrawNotes();
+        Fit();
+        dropping++;
+        await Task.Run(() => Notifications.Remove(ids));
+        dropping--;
+        drops++;
+    }
+
     Border Card(Notifications.Note n)
     {
         var icon = new Image { Width = 34, Height = 34, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 10, 0) };
@@ -261,10 +276,7 @@ internal sealed class DayPanel : BarPanel
         shut.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            inbox = inbox?.Where(x => x.Id != n.Id).ToList();
-            DrawNotes();
-            Fit();
-            _ = Task.Run(() => Notifications.Remove(n.Id));
+            Dismiss([n]);
         };
         var head = new DockPanel();
         DockPanel.SetDock(shut, Dock.Right);
