@@ -54,7 +54,7 @@ internal sealed class DayPanel : BarPanel
         Body.Children.Add(agendaView = Scroller(agenda));
         Body.Children.Add(Line());
         noteHead.Children.Add(Label("通知", 14, bold: true));
-        clear = Pill("全部清除", () => Dismiss(inbox ?? []));
+        clear = Pill("全部清除", () => { Chime.Cleared(); Dismiss(inbox ?? []); });
         DockPanel.SetDock(clear, Dock.Right);
         noteHead.Children.Add(clear);
         Body.Children.Add(noteHead);

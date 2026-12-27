@@ -48,9 +48,10 @@ static unsafe class Program
         }
         catch { }
 
-        // 快照坏了或者屏幕换了也没关系，照样负责藏任务栏
-        try { LoadLayers(Path.Combine(dir, "boot.bin")); foreach (var l in layers) l.Show(); Mark($"画面显示 {layers.Count} 层"); }
-        catch (Exception e) { Mark("没有可用的画面 " + e.GetType().Name); }
+        // 每种分辨率各有一份画面；没有当前这种的或者坏了也没关系，照样负责藏任务栏
+        string screen = $"{GetSystemMetrics(0)}x{GetSystemMetrics(1)}";
+        try { LoadLayers(Path.Combine(dir, $"boot-{screen}.bin")); foreach (var l in layers) l.Show(); Mark($"画面显示 {screen} {layers.Count} 层"); }
+        catch (Exception e) { Mark($"没有可用的画面 {screen} {e.GetType().Name}"); }
 
         Hint? hint = null;
         try

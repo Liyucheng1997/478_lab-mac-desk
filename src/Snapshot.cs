@@ -9,7 +9,8 @@ using System.Windows.Threading;
 namespace MacDesk;
 
 /// <summary>
-/// 把当前界面存成画面（boot.bin），下次开机由先导程序（boot 目录）先摆出来，等我们加载好再换成真的。
+/// 把当前界面存成画面，下次开机由先导程序（boot 目录）先摆出来，等我们加载好再换成真的。
+/// 每种分辨率各存一份（boot-宽x高.bin）：玩游戏、换显示器会临时改分辨率，只存一份的话，那时的画面会盖掉平时用的，下次开机尺寸对不上就没有画面可摆。
 /// 时间、电量、当前应用名这些会过时的不画进去。
 /// </summary>
 internal static class Snapshot
@@ -17,8 +18,9 @@ internal static class Snapshot
     [StructLayout(LayoutKind.Sequential)] struct LASTINPUT { public uint Size, Time; }
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUT i);
 
-    static string BootFile => Path.Combine(Settings.Dir, "boot.bin");
+    static string BootFile(int w, int h) => Path.Combine(Settings.Dir, $"boot-{w}x{h}.bin");   // 和先导程序的 Main 一致
     static bool dirty = true, saving;
+    static (int w, int h) lastSize;   // 上一次存的是哪种分辨率
     static DateTime last = DateTime.MinValue;
 
     /// <summary>界面变了，过一会儿重存。</summary>
@@ -27,22 +29,26 @@ internal static class Snapshot
     public static void Start()
     {
         Theme.Changed += Touch;   // 壁纸变化也会触发
+        try { File.Delete(Path.Combine(Settings.Dir, "boot.bin")); } catch { }   // 0.2.6 及以前不分分辨率的那一份
         var t = new DispatcherTimer(DispatcherPriority.ContextIdle) { Interval = TimeSpan.FromSeconds(2) };
-        t.Tick += (_, _) => { if (dirty && !saving && Quiet()) _ = Save(); };
+        t.Tick += (_, _) => { if ((dirty || lastSize != Screen) && !saving && Quiet()) _ = Save(); };
         t.Start();
     }
 
-    /// <summary>画一次要占用界面线程一小会儿，趁用户没在动鼠标键盘时做；动态壁纸一直在变，所以十分钟最多一次。</summary>
+    static (int w, int h) Screen => (Native.ScreenW, Native.ScreenH);
+
+    /// <summary>画一次要占用界面线程一小会儿，趁用户没在动鼠标键盘时做；动态壁纸一直在变，所以同一种分辨率十分钟最多一次。</summary>
     static bool Quiet()
     {
         var i = new LASTINPUT { Size = 8 };
         GetLastInputInfo(ref i);
-        return (uint)Environment.TickCount - i.Time > 3000 && (DateTime.Now - last).TotalMinutes >= 10;
+        return (uint)Environment.TickCount - i.Time > 3000 && (lastSize != Screen || (DateTime.Now - last).TotalMinutes >= 10);
     }
 
     public static async Task Save()
     {
         saving = true;
+        var size = Screen;
         try
         {
             var layers = new List<(bool top, int x, int y, BitmapSource image)>();
@@ -51,20 +57,22 @@ internal static class Snapshot
                 if (App.Desk.Picture() is not { } desk) return;   // 正在拖图标或展开着「更多」，下次再说
                 layers.Add((false, desk.x, desk.y, desk.image));
             }
-            layers.Add((true, 0, 0, App.Bar.Picture()));
+            var bar = App.Bar.Picture();
+            if (Math.Abs(bar.PixelWidth - size.w) > 1) return;   // 分辨率刚变，界面还没跟上
+            layers.Add((true, 0, 0, bar));
             if (App.Dock.Picture() is { } dock) layers.Add((true, dock.x, dock.y, dock.image));
             dirty = false;
             last = DateTime.Now;
-            int sw = Native.ScreenW, sh = Native.ScreenH;
-            await Task.Run(() => Write(sw, sh, layers));
+            lastSize = size;
+            await Task.Run(() => Write(size.w, size.h, layers));
         }
-        catch (Exception ex) { App.Log(ex); last = DateTime.Now; }
+        catch (Exception ex) { App.Log(ex); dirty = true; last = DateTime.Now; lastSize = size; }   // 十分钟后再试
         finally { saving = false; }
     }
 
     static void Write(int sw, int sh, List<(bool top, int x, int y, BitmapSource image)> layers)
     {
-        string tmp = BootFile + ".tmp";
+        string file = BootFile(sw, sh), tmp = file + ".tmp";
         using (var w = new BinaryWriter(File.Create(tmp)))
         {
             w.Write(0x3142444D);   // "MDB1"
@@ -80,7 +88,7 @@ internal static class Snapshot
                 w.Write(packed.GetBuffer(), 0, (int)packed.Length);
             }
         }
-        File.Move(tmp, BootFile, true);
+        File.Move(tmp, file, true);
     }
 
     /// <summary>按屏幕像素画一个元素（单位是 DIP）。</summary>
