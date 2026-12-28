@@ -258,6 +258,11 @@
                         </DockPanel>
                         <Border Style="{StaticResource Line}"/>
                         <DockPanel Style="{StaticResource Row}">
+                            <TextBlock Text="在菜单栏显示电脑状态"/>
+                            <CheckBox x:Name="ShowStats" Click="Changed"/>
+                        </DockPanel>
+                        <Border Style="{StaticResource Line}"/>
+                        <DockPanel Style="{StaticResource Row}">
                             <TextBlock Text="开机时自动启动 MacDesk"/>
                             <CheckBox x:Name="AutoStart" Click="AutoStart_Click"/>
                         </DockPanel>

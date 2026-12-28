@@ -35,6 +35,8 @@ public class Settings
     public string? OriginalWallpaper { get; set; }
     /// <summary>隐藏任务栏之前它原本的状态；非空表示任务栏正被我们隐藏着。</summary>
     public int? TaskbarOrigState { get; set; }
+    /// <summary>菜单栏右侧显示电脑状态。</summary>
+    public bool ShowStats { get; set; } = true;
     public bool FirstRun { get; set; } = true;
     public bool AutoCheckUpdate { get; set; } = true;
     public DateTime LastUpdateCheck { get; set; }

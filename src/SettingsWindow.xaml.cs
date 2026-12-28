@@ -22,6 +22,7 @@ public partial class SettingsWindow : Window
         MagnifyScale.Value = c.MagnifyScale;
         AutoHide.IsChecked = c.AutoHideDock;
         HideTaskbar.IsChecked = c.HideTaskbar;
+        ShowStats.IsChecked = c.ShowStats;
         AutoStart.IsChecked = MacDesk.AutoStart.Enabled;
         AutoUpdate.IsChecked = c.AutoCheckUpdate;
         VersionText.Text = "当前版本 " + Updater.Current;
@@ -39,6 +40,7 @@ public partial class SettingsWindow : Window
         c.MagnifyScale = Math.Round(MagnifyScale.Value, 2);
         c.AutoHideDock = AutoHide.IsChecked == true;
         c.HideTaskbar = HideTaskbar.IsChecked == true;
+        c.ShowStats = ShowStats.IsChecked == true;
         c.AutoCheckUpdate = AutoUpdate.IsChecked == true;
     }
 

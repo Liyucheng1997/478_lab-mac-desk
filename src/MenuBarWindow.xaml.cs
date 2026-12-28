@@ -21,7 +21,8 @@ public partial class MenuBarWindow : Window
     Border? hoverOpened;   // 最近一次是靠滑过打开（而不是点击）的标题
     TextBlock appText = null!, clockText = null!, batteryText = null!, wifiIcon = null!, peekIcon = null!;
     FrameworkElement batteryItem = null!;
-    Border batteryFill = null!;
+    Border batteryFill = null!, statsItem = null!;
+    readonly List<(TextBlock text, Func<SysStats.Snap, double> read)> meters = new();
     static readonly CultureInfo Zh = new("zh-CN");
 
     AppTracker.Win? Target => App.Tracker.ForegroundWin;
@@ -50,6 +51,8 @@ public partial class MenuBarWindow : Window
         timer.Tick += (_, _) => UpdateStatus();
         timer.Start();
         UpdateStatus();
+        SysStats.Updated += UpdateMeters;
+        ApplyStats(App.Booted ? 4000 : 0);   // 开机时让界面先出来
     }
 
     public void Reposition(bool reregister = false)
@@ -66,7 +69,7 @@ public partial class MenuBarWindow : Window
     /// <summary>不含时间、电量和应用名的画面（见 Snapshot）。藏起、画完、恢复在同一步里做完，屏幕上看不出来。</summary>
     public System.Windows.Media.Imaging.BitmapSource Picture()
     {
-        UIElement[] stale = [appText, clockText, batteryItem];
+        UIElement[] stale = [appText, clockText, batteryItem, statsItem];
         var was = stale.Select(e => e.Visibility).ToArray();
         foreach (var e in stale) if (e.Visibility == Visibility.Visible) e.Visibility = Visibility.Hidden;   // Hidden 还占着位置，其余的不会挪
         Back.UpdateLayout();
@@ -90,6 +93,12 @@ public partial class MenuBarWindow : Window
         AddMenu(Label("显示"), ViewMenu);
         AddMenu(Label("窗口"), WindowMenu);
         AddMenu(Label("帮助"), HelpMenu);
+
+        var stats = new StackPanel { Orientation = Orientation.Horizontal };
+        stats.Children.Add(Meter("CPU", s => s.Cpu));
+        stats.Children.Add(Meter("GPU", s => s.GpuLoad));
+        stats.Children.Add(Meter("内存", s => s.Mem));
+        statsItem = AddStatus(stats, () => StatsPanel.Toggle(statsItem), "电脑状态");
 
         peekIcon = Glyph("", 11);
         AddStatus(peekIcon, SystemTweaks.TogglePeek, "显示 / 隐藏 Windows 任务栏（托盘图标在那里）");
@@ -115,6 +124,20 @@ public partial class MenuBarWindow : Window
         clockText = Label("");
         Border clock = null!;
         clock = AddStatus(clockText, () => DayPanel.Toggle(clock), "日历和通知");
+    }
+
+    /// <summary>电脑状态里的一项：淡色的名称 + 数字。宽度固定，数字变化时旁边的图标不会跟着晃。</summary>
+    StackPanel Meter(string name, Func<SysStats.Snap, double> read)
+    {
+        var label = Label(name);
+        label.FontSize = 11;
+        label.Opacity = 0.7;
+        var value = Label("–");
+        value.FontSize = 12;
+        value.Width = 35;   // 放得下 100%
+        value.Margin = new Thickness(4, 0, 0, 0);
+        meters.Add((value, read));
+        return new StackPanel { Orientation = Orientation.Horizontal, Children = { label, value } };
     }
 
     static TextBlock Label(string text)
@@ -200,6 +223,24 @@ public partial class MenuBarWindow : Window
     // ---------- 状态 ----------
 
     void UpdateAppName() => appText.Text = Target is { } t ? App.Tracker.NameFor(t) : "访达";
+
+    /// <summary>按设置和当前是否看得见，打开或停掉电脑状态。</summary>
+    public void ApplyStats(int delay = 0)
+    {
+        statsItem.Visibility = App.Cfg.ShowStats ? Visibility.Visible : Visibility.Collapsed;
+        if (App.Cfg.ShowStats && Visibility != Visibility.Hidden) SysStats.Start(delay); else SysStats.Stop();
+    }
+
+    void UpdateMeters()
+    {
+        if (SysStats.Now is not { } s) return;
+        foreach (var (text, read) in meters)
+        {
+            double v = read(s);
+            text.Text = StatsPanel.Percent(v);
+            text.SetResourceReference(TextBlock.ForegroundProperty, v >= 90 ? "Danger" : "BarFg");
+        }
+    }
 
     void UpdateStatus()
     {

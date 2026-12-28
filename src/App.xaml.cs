@@ -131,6 +131,7 @@ public partial class App : Application
         Theme.Apply(themeChosen);
         if (Cfg.HideTaskbar && Cfg.TaskbarOrigState == null) SystemTweaks.HideTaskbar();
         else if (!Cfg.HideTaskbar && Cfg.TaskbarOrigState != null) SystemTweaks.RestoreTaskbar();
+        Bar.ApplyStats();
         Dock.Reconfigure();
         Desk.Apply();
     }
@@ -182,6 +183,7 @@ public partial class App : Application
         if (on == yielding) return;
         yielding = on;
         Bar.Visibility = on ? Visibility.Hidden : Visibility.Visible;
+        Bar.ApplyStats();   // 玩游戏、看视频时不读电脑状态
         Dock.SetSuppressed(on);
     }
 
