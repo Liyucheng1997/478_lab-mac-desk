@@ -297,3 +297,55 @@ internal static unsafe class Brightness
         else EachMonitor((i, h) => { if (i == screen.Index && GetMonitorBrightness(h, out int lo, out _, out int hi)) SetMonitorBrightness(h, lo + (int)Math.Round((hi - lo) * Math.Clamp(level, 0, 1))); });
     }
 }
+
+/// <summary>电池状态和电源模式。模式就是 Windows「电源和电池」设置里的那一项，两边改了互相看得到。</summary>
+internal static class Power
+{
+    public enum Mode { Saver, Balanced, Performance }
+
+    /// <param name="Left">在充电是充满还要多久，用电池是还能用多久；系统没给出来时为 null。</param>
+    /// <param name="Saver">Windows 的节能模式正开着。</param>
+    /// <param name="OnAc">接通电源时的模式；是厂商自定义的模式或读不到时为 null。</param>
+    public record struct State(int Percent, bool Ac, bool Charging, TimeSpan? Left, bool Saver, Mode? OnAc, Mode? OnBattery);
+
+    static readonly Guid[] Ids = [new("961cc777-2547-4f9d-8174-7d86181b8a7a"), Guid.Empty, new("ded574b5-45a0-4f42-8737-46345c09c238")];   // 顺序同 Mode
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BATTERY { public byte Ac, Present, Charging, Discharging, S1, S2, S3, Tag; public uint Max, Remaining; public int Rate; public uint Estimated, Alert1, Alert2; }
+
+    [DllImport("powrprof.dll")] static extern int CallNtPowerInformation(int level, IntPtr input, int inSize, out BATTERY output, int outSize);
+    [DllImport("powrprof.dll")] static extern int PowerGetUserConfiguredACPowerMode(out Guid mode);
+    [DllImport("powrprof.dll")] static extern int PowerGetUserConfiguredDCPowerMode(out Guid mode);
+    [DllImport("powrprof.dll")] static extern int PowerSetUserConfiguredACPowerMode(in Guid mode);
+    [DllImport("powrprof.dll")] static extern int PowerSetUserConfiguredDCPowerMode(in Guid mode);
+
+    public static State Read()
+    {
+        Native.GetSystemPowerStatus(out var p);
+        bool ac = p.ACLineStatus == 1, charging = (p.BatteryFlag & 8) != 0 && p.BatteryFlag != 255;
+        TimeSpan? left = !ac && p.BatteryLifeTime > 0 ? TimeSpan.FromSeconds(p.BatteryLifeTime) : null;
+        if (charging && CallNtPowerInformation(5 /* SystemBatteryState */, IntPtr.Zero, 0, out var b, Marshal.SizeOf<BATTERY>()) == 0 && b.Rate > 0 && b.Max > b.Remaining)
+        {
+            double hours = (b.Max - b.Remaining) / (double)b.Rate;
+            if (hours < 12) left = TimeSpan.FromHours(hours);   // 刚插上时功率还没上来，算出来的没有意义
+        }
+        return new State(Math.Min((int)p.BatteryLifePercent, 100), ac, charging, left, p.SystemStatusFlag == 1, Get(true), Get(false));
+    }
+
+    static Mode? Get(bool ac)
+    {
+        try
+        {
+            if ((ac ? PowerGetUserConfiguredACPowerMode(out var id) : PowerGetUserConfiguredDCPowerMode(out id)) != 0) return null;
+            int i = Array.IndexOf(Ids, id);
+            return i < 0 ? null : (Mode)i;
+        }
+        catch (EntryPointNotFoundException) { return null; }   // 较早的 Windows 11 没有这个接口
+    }
+
+    public static bool Set(bool ac, Mode mode)
+    {
+        ref readonly Guid id = ref Ids[(int)mode];
+        return (ac ? PowerSetUserConfiguredACPowerMode(in id) : PowerSetUserConfiguredDCPowerMode(in id)) == 0;
+    }
+}

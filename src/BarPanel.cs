@@ -7,7 +7,7 @@ using System.Windows.Threading;
 
 namespace MacDesk;
 
-/// <summary>从菜单栏右侧图标下面弹出的面板（Wi-Fi、控制中心）。点别处或按 Esc 关闭，同一时间只开一个。</summary>
+/// <summary>从菜单栏右侧图标下面弹出的面板（电池、Wi-Fi、控制中心等）。点别处或按 Esc 关闭，同一时间只开一个。</summary>
 internal abstract class BarPanel : GlassPopup
 {
     static BarPanel? current;

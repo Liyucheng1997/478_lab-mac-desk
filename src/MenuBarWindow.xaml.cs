@@ -114,7 +114,7 @@ public partial class MenuBarWindow : Window
         nub.SetResourceReference(Border.BackgroundProperty, "BarDim");
         var battery = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         battery.Children.Add(batteryText); battery.Children.Add(shell); battery.Children.Add(nub);
-        batteryItem = AddStatus(battery, () => Open("ms-settings:batterysaver"), "电池");
+        batteryItem = AddStatus(battery, () => BatteryPanel.Toggle(batteryItem), "电池");
 
         wifiIcon = Glyph("", 15);
         Border wifi = null!, center = null!;
