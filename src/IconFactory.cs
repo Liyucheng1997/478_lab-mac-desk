@@ -13,7 +13,7 @@ namespace MacDesk;
 /// </summary>
 internal static class IconFactory
 {
-    record Job(string Key, string Path, int Px, bool Plate, Action<ImageSource> Done);
+    record Job(string Key, string Path, int Px, bool Plate, Action<ImageSource> Done, int Try = 0);
 
     static readonly BlockingCollection<Job> queue = new();
     static readonly ConcurrentDictionary<string, ImageSource> cache = new();
@@ -44,6 +44,9 @@ internal static class IconFactory
     /// <summary>目前排队的图标都做完以后，在界面线程上调用一次。首批图标用正常优先级赶出来，之后降下去，不和动画抢 CPU。</summary>
     public static void WhenIdle(Action done) => queue.Add(new Job("", "", 0, false, _ => done()));
 
+    /// <summary>没取到图标时，隔多少秒再试。</summary>
+    static readonly int[] RetryAfter = { 3, 10, 30, 120 };
+
     static void Work()
     {
         foreach (var job in queue.GetConsumingEnumerable())
@@ -54,9 +57,13 @@ internal static class IconFactory
                 if (!cache.TryGetValue(job.Key, out var icon))
                 {
                     var src = ShellUtil.GetEntryIcon(job.Path);
+                    // 应用没取到图标（或只拿到白纸）：先凑合显示，但不记下来，过一会儿再取
+                    bool missing = src == null || job.Plate && ShellUtil.IsBlank(src);
+                    if (missing && job.Try < RetryAfter.Length)
+                        Task.Delay(RetryAfter[job.Try] * 1000).ContinueWith(_ => queue.Add(job with { Try = job.Try + 1 }));
                     if (src == null) continue;
                     icon = Render(src, job.Px, job.Plate);
-                    cache[job.Key] = icon;
+                    if (!missing || job.Try >= RetryAfter.Length) cache[job.Key] = icon;
                 }
                 Application.Current?.Dispatcher.BeginInvoke(() => job.Done(icon));
             }

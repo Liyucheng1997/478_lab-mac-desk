@@ -23,6 +23,7 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (e.Args is [DriveUsers.Arg, ..]) { DriveUsers.Report(e.Args[1..]); return; }   // 查完就结束的小进程，不启动界面
         StartupLog.Mark("运行时");
         base.OnStartup(e);
         Cfg = Settings.Load();

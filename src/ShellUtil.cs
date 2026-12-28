@@ -17,6 +17,22 @@ internal static class ShellUtil
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     static extern int SHCreateItemFromParsingName(string path, IntPtr pbc, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory? item);
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct PropertyKey { public Guid Set; public int Id; }
+
+    /// <summary>只用 GetString；前面的方法按顺序占位。</summary>
+    [ComImport, Guid("7e9fb0d3-919f-4307-ab2e-9b1860310c93"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItem2
+    {
+        void BindToHandler(); void GetParent(); void GetDisplayName(); void GetAttributes(); void Compare();
+        void GetPropertyStore(); void GetPropertyStoreWithCreateObject(); void GetPropertyStoreForKeys(); void GetPropertyDescriptionList(); void Update();
+        void GetProperty(); void GetCLSID(); void GetFileTime(); void GetInt32();
+        [PreserveSig] int GetString(ref PropertyKey key, [MarshalAs(UnmanagedType.LPWStr)] out string? value);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHCreateItemFromParsingName")]
+    static extern int ShellItem(string path, IntPtr pbc, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItem2? item);
+
     static readonly ConcurrentDictionary<string, BitmapSource?> iconCache = new();
     static readonly ConcurrentDictionary<string, Link> lnkCache = new();
 
@@ -115,6 +131,51 @@ internal static class ShellUtil
     /// 不直接取快捷方式本身的图标，避免带上小箭头。
     /// </summary>
     public static BitmapSource? GetEntryIcon(string path)
+    {
+        var bmp = EntryIcon(path);
+        if (bmp != null && !IsBlank(bmp)) return bmp;
+        // 开机或软件刚更新时，shell 可能一时取不到图标，却照样返回成功，给的是一张白纸。绕开它，直接从程序文件里取。
+        string exe = path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ? ReadLink(path).Target
+            : path.StartsWith(AppsFolder, StringComparison.OrdinalIgnoreCase) ? AppTarget(path[AppsFolder.Length..]) : path;
+        return exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(exe) && Extract(exe, 0) is { } own ? own : bmp;
+    }
+
+    const string AppsFolder = "shell:AppsFolder\\";
+
+    /// <summary>应用清单里的条目指向哪个程序；商店应用没有，返回空。</summary>
+    static string AppTarget(string id)
+    {
+        var iid = typeof(IShellItem2).GUID;
+        if (ShellItem(AppsFolder + id, IntPtr.Zero, ref iid, out IShellItem2? item) != 0 || item == null) return "";
+        try
+        {
+            var key = new PropertyKey { Set = new("B9B4B3FC-2B51-4A42-B5D8-324146AFCF25"), Id = 2 };   // System.Link.TargetParsingPath
+            return item.GetString(ref key, out var target) == 0 ? target ?? "" : "";
+        }
+        finally { Marshal.ReleaseComObject(item); }
+    }
+
+    static readonly Lazy<byte[]?> blank = new(() =>
+        Extract(Path.Combine(Environment.SystemDirectory, "imageres.dll"), -2) is { PixelWidth: 256, PixelHeight: 256 } b ? Pixels(b) : null);
+
+    static byte[] Pixels(BitmapSource src)
+    {
+        var px = new byte[src.PixelWidth * src.PixelHeight * 4];
+        new FormatConvertedBitmap(src, PixelFormats.Pbgra32, null, 0).CopyPixels(px, src.PixelWidth * 4, 0);
+        return px;
+    }
+
+    /// <summary>是不是系统的「未知文件」白纸图标，也就是没取到真正的图标。</summary>
+    public static bool IsBlank(BitmapSource src)
+    {
+        if (src.PixelWidth != 256 || src.PixelHeight != 256 || blank.Value is not { } b) return false;
+        var a = Pixels(src);
+        long diff = 0;
+        for (int i = 0; i < a.Length; i++) diff += Math.Abs(a[i] - b[i]);
+        return diff < a.Length;   // 平均每个通道相差不到 1
+    }
+
+    static BitmapSource? EntryIcon(string path)
     {
         if (!path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return GetIcon(path, 256, false);
         var link = ReadLink(path);

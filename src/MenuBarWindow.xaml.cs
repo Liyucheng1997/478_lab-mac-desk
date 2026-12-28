@@ -21,7 +21,7 @@ public partial class MenuBarWindow : Window
     Border? hoverOpened;   // 最近一次是靠滑过打开（而不是点击）的标题
     TextBlock appText = null!, clockText = null!, batteryText = null!, wifiIcon = null!, peekIcon = null!;
     FrameworkElement batteryItem = null!;
-    Border batteryFill = null!, statsItem = null!;
+    Border batteryFill = null!, statsItem = null!, driveItem = null!;
     readonly List<(TextBlock text, Func<SysStats.Snap, double> read)> meters = new();
     static readonly CultureInfo Zh = new("zh-CN");
 
@@ -38,6 +38,7 @@ public partial class MenuBarWindow : Window
             hwnd = new WindowInteropHelper(this).Handle;
             Native.AddExStyle(hwnd, Native.WS_EX_TOOLWINDOW);
             HwndSource.FromHwnd(hwnd)!.AddHook(AppBarReg.Hook);
+            HwndSource.FromHwnd(hwnd)!.AddHook((IntPtr _, int msg, IntPtr _, IntPtr _, ref bool _) => { if (msg == 0x219 /* WM_DEVICECHANGE */) Ejector.RefreshSoon(); return IntPtr.Zero; });
             reg = new AppBarReg(hwnd, Native.ABE_TOP, (int)Math.Round(BarHeight * Native.Scale));
             reg.Register();
         };
@@ -53,6 +54,8 @@ public partial class MenuBarWindow : Window
         UpdateStatus();
         SysStats.Updated += UpdateMeters;
         ApplyStats(App.Booted ? 4000 : 0);   // 开机时让界面先出来
+        Ejector.Changed += UpdateDrives;
+        Ejector.RefreshSoon(App.Booted ? 4000 : 300);
     }
 
     public void Reposition(bool reregister = false)
@@ -69,7 +72,7 @@ public partial class MenuBarWindow : Window
     /// <summary>不含时间、电量和应用名的画面（见 Snapshot）。藏起、画完、恢复在同一步里做完，屏幕上看不出来。</summary>
     public System.Windows.Media.Imaging.BitmapSource Picture()
     {
-        UIElement[] stale = [appText, clockText, batteryItem, statsItem];
+        UIElement[] stale = [appText, clockText, batteryItem, statsItem, driveItem];
         var was = stale.Select(e => e.Visibility).ToArray();
         foreach (var e in stale) if (e.Visibility == Visibility.Visible) e.Visibility = Visibility.Hidden;   // Hidden 还占着位置，其余的不会挪
         Back.UpdateLayout();
@@ -102,6 +105,9 @@ public partial class MenuBarWindow : Window
 
         peekIcon = Glyph("", 11);
         AddStatus(peekIcon, SystemTweaks.TogglePeek, "显示 / 隐藏 Windows 任务栏（托盘图标在那里）");
+
+        driveItem = AddStatus(Glyph("\uEDA2", 16), () => DrivePanel.Toggle(driveItem), "移动硬盘");
+        driveItem.Visibility = Visibility.Collapsed;   // 插着才显示
 
         batteryText = Label("");
         batteryText.FontSize = 12;
@@ -229,6 +235,13 @@ public partial class MenuBarWindow : Window
     {
         statsItem.Visibility = App.Cfg.ShowStats ? Visibility.Visible : Visibility.Collapsed;
         if (App.Cfg.ShowStats && Visibility != Visibility.Hidden) SysStats.Start(delay); else SysStats.Stop();
+    }
+
+    void UpdateDrives()
+    {
+        driveItem.Visibility = Ejector.Now.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        driveItem.Child.Opacity = Ejector.Busy != null ? 0.45 : 1;
+        driveItem.ToolTip = Ejector.Busy != null ? Ejector.Step : string.Join("、", Ejector.Now.Select(d => d.Name));
     }
 
     void UpdateMeters()

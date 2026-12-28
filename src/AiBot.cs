@@ -12,6 +12,9 @@ internal static class AiBot
     /// <summary>打开它的搜索框（1.18.1 起支持）。没在运行时返回 false。</summary>
     public static bool OpenSearch() => Yield(Main) && Send(Main, "{\"cmd\":\"search\"}");
 
+    /// <summary>请它正常退出（1.16.1 起支持）。</summary>
+    public static bool Quit() => Send(Main, "{\"cmd\":\"quit\"}");
+
     /// <summary>
     /// 开始截图，和按 F1 一样。它一收到就定格屏幕，所以先关掉自己的面板、等淡出结束再发。
     /// 截图模块没在运行时返回 false，什么也不做。
